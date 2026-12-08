@@ -99,6 +99,8 @@ class Splice_graph:
         self._input_transcript_lend_boundaries = set()
         self._input_transcript_rend_boundaries = set()
         self._input_transcript_exon_coords_itree = itree.IntervalTree()
+        self._quant_mode = False  # set per build
+
         self._input_transcripts_introns = dict()  # "lend:rend" => intron_obj
 
         return
@@ -301,6 +303,7 @@ class Splice_graph:
         self._region_lend = region_lend
         self._region_rend = region_rend
         self._restrict_splice_type = restrict_splice_type
+        self._quant_mode = quant_mode
 
         ## do the work:
 
@@ -2380,6 +2383,15 @@ class Splice_graph:
 
         return
 
+    def _retain_alt_intron_on_read_support(self, intron, dominant_support):
+        if self._quant_mode:
+            return False
+        min_reads = LRAA_Globals.config["min_reads_retain_alt_intron"]
+        return min_reads > 0 and intron.get_read_support() >= max(
+            min_reads,
+            LRAA_Globals.config["min_frac_retain_alt_intron"] * dominant_support,
+        )
+
     def _prune_spurious_introns_shared_boundary(self, left_or_right):
 
         idx = 0 if left_or_right == "left" else 1
@@ -2456,6 +2468,8 @@ class Splice_graph:
                 if (
                     alt_intron_rel_of_total < Splice_graph._min_alt_splice_freq
                     or alt_intron_rel_of_top < Splice_graph._min_alt_splice_freq
+                ) and not self._retain_alt_intron_on_read_support(
+                    alt_intron, most_supported_intron_abundance
                 ):
                     logger.debug(
                         "alt intron: {} has rel_of_total: {:.4f}, rel_of_top: {:.4f} < min_alt_splice_freq: {:.4f} -> purge".format(
@@ -3000,6 +3014,10 @@ class Splice_graph:
                         if frac_i_read_support < Splice_graph._min_alt_splice_freq:
                             # insufficient support, prune all introns with that or lower support.
                             for intron in incidental_introns[i:]:
+                                if self._retain_alt_intron_on_read_support(
+                                    intron, top_support
+                                ):
+                                    continue
                                 logger.debug(
                                     "-pruning lowly supported intron: {}".format(intron)
                                 )

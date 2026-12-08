@@ -714,6 +714,28 @@ def get_isoform_FSM_read_count(transcript, frac_read_assignments):
     return sum(reads_by_path.values())
 
 
+def is_ISM_of_any(pattern, other_patterns):
+    """Whether this intron chain is a contiguous, shorter part of another chain."""
+    n = len(pattern)
+    return any(
+        len(other) > n
+        and any(other[k : k + n] == pattern for k in range(len(other) - n + 1))
+        for other in other_patterns
+    )
+
+
+def get_isoform_FSM_read_weight(transcript, frac_read_assignments):
+    """get_isoform_FSM_read_count on the scale of the original library."""
+    pattern = get_splice_pattern(transcript)
+    if not pattern:
+        return 0.0
+    weight_by_path = dict()
+    for mp in frac_read_assignments.get(transcript.get_transcript_id(), {}):
+        if tuple(n for n in mp.get_simple_path() if n.startswith("I:")) == pattern:
+            weight_by_path[mp.get_simple_path_tuple()] = mp.get_read_weight()
+    return sum(weight_by_path.values())
+
+
 def ref_splice_pattern_reprieved(transcript, carriers_standing):
     """Whether the isoform-fraction filter keeps this spliced model as a reference.
 
@@ -1020,6 +1042,16 @@ def filter_isoforms_by_min_isoform_fraction(
                     and transcript_pattern
                     and pattern_carriers_standing[transcript_pattern] == 1
                     and num_FSM_reads >= min_FSM_reads_retain_isoform
+                    and get_isoform_FSM_read_weight(transcript, frac_read_assignments)
+                    >= LRAA_Globals.config["min_FSM_frac_retain_isoform"]
+                    * gene_read_count
+                    and not (
+                        LRAA_Globals.config["FSM_retain_excludes_ISM"]
+                        and is_ISM_of_any(
+                            transcript_pattern,
+                            [p for p, n in pattern_carriers_standing.items() if n > 0],
+                        )
+                    )
                 )
 
                 # Spliced models are reference models here by their intron chain, not by
@@ -1452,6 +1484,13 @@ def prune_likely_degradation_products(transcripts, splice_graph, frac_read_assig
                     not LRAA_Globals.config.get("chain_requires_shared_intron", False)
                     and SPU.are_overlapping_and_compatible_NO_gaps_in_overlap(
                         i_path_trimmed, j_path_trimmed
+                    )
+                    and not (
+                        LRAA_Globals.config["degradation_prune_requires_shared_introns"]
+                        and any(
+                            node.startswith("I:") and node not in i_path_trimmed
+                            for node in j_path_trimmed
+                        )
                     )
                 )
 

@@ -142,9 +142,7 @@ misalignment; without the strip the zero-soft-clip requirement disqualifies prec
 reads that carry that evidence. Only pure G-runs qualify, so a clip beginning with any other
 base is still treated as a misalignment. A candidate site is retained if supported by at least
 5 reads representing ≥5% of gene-level read coverage. TSS and PolyA nodes are integrated as
-first-class graph features that influence downstream isoform selection. For ONT data, TSS and PolyA
-inference is disabled; terminal boundaries are instead refined empirically after
-reconstruction.
+first-class graph features that influence downstream isoform selection.
 
 To remove spurious features arising from alignment errors, the graph is filtered using several
 criteria. Introns supported by fewer than 2 reads are removed unless they match known junctions
@@ -161,6 +159,8 @@ same-site island member falls below the threshold at all (0 of 6,205, minimum su
 0.0101). Islands can span more than one gene — 12.8% of chr20 islands and 15.9% of chr19's, up
 to eight genes — rising to 33% and 37% among those where the rule fires, so a weakly expressed
 transcript's junction may be judged against a neighbouring gene's dominant junction.
+In isoform discovery, both rules spare a junction with at least `min_reads_retain_alt_intron` (5)
+reads that amount to at least `min_frac_retain_alt_intron` (0.05%) of the dominant junction's.
 Short terminal exon segments (≤13 bp in HiFi mode, ≤20 bp
 for ONT)
 not anchored by TSS or PolyA nodes are removed. Unspliced intervals bridging annotated introns
@@ -251,6 +251,12 @@ lowest-expressing isoform failing the threshold is removed per round. Iteration 
 all remaining isoforms satisfy the minimum expression criteria or no further isoforms can be
 removed.
 
+A low-fraction isoform is kept when reads attest to its whole structure: at least
+`min_FSM_reads_retain_isoform` (5) reads match its intron chain exactly, those reads are at least
+`min_FSM_frac_retain_isoform` (0.05%) of the gene's reads, and its chain is not a contiguous part
+of another remaining isoform's chain, since truncated reads match such a fragment exactly. Only
+the last isoform carrying a given intron chain is kept this way.
+
 Single-exon transcripts are subject to a minimum expression threshold of 1 TPM to mitigate
 false positives from transcriptional noise. Because a monoexonic model has no intron chain to
 corroborate it, two further criteria require its reads to agree that a single molecule is
@@ -284,7 +290,9 @@ removed as probable incomplete transcripts rather than genuine alternative termi
 Importantly, contained isoforms with distinct TSS or PolyA boundaries that exceed this
 expression threshold are retained as separate isoforms, enabling the discovery of biologically
 meaningful alternative transcription start sites and polyadenylation sites that produce
-overlapping but functionally distinct transcript variants.
+overlapping but functionally distinct transcript variants. The 20% rule also applies to an
+isoform that overlaps a longer one compatibly and extends slightly past its end, but not to one
+with an intron that the longer isoform lacks.
 
 Isoforms with 3' termini within 10 bp of genomic A-rich sequences (≥7 consecutive adenines) are
 flagged as potentially internally primed—artifacts from oligo-dT priming within transcripts

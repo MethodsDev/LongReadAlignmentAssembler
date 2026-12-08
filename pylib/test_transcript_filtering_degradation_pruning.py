@@ -214,3 +214,50 @@ def test_TSS_less_container_does_not_absorb_by_5prime_end_coords():
         [longer, shorter], _PlusSpliceGraph(), frac
     )
     assert {t.get_transcript_id() for t in retained} == {"t.long", "t.short"}
+
+
+def test_model_with_an_intron_of_its_own_is_not_a_degradation_product():
+    # SIRV509: agrees with a longer, better supported model over their whole overlap,
+    # then splices on past that model's 3' end.
+    import LRAA_Globals
+
+    def retained_ids(end_path):
+        longer = _plus_transcript(
+            "t.long",
+            [[100, 150], [200, 250], [300, 400]],
+            ["E:1", "I:1", "E:2", "I:2", "E:3", "POLYA:1"],
+            90.0,
+        )
+        other = _plus_transcript(
+            "t.other",
+            [[210, 250], [300, 400], [450, 480]],
+            ["TSS:2", "E:2", "I:2", "E:3"] + end_path,
+            5.0,
+        )
+        frac = {"t.long": {_DummyMP(90): 1.0}, "t.other": {_DummyMP(5): 1.0}}
+        return {
+            t.get_transcript_id()
+            for t in TranscriptFiltering.prune_likely_degradation_products(
+                [longer, other], _PlusSpliceGraph(), frac
+            )
+        }
+
+    key = "degradation_prune_requires_shared_introns"
+    saved = LRAA_Globals.config[key]
+    try:
+        LRAA_Globals.config[key] = True
+        assert retained_ids(["I:3", "E:4", "POLYA:2"]) == {"t.long", "t.other"}
+        # an overhang without an intron of its own is still pruned
+        assert retained_ids(["E:4"]) == {"t.long"}
+    finally:
+        LRAA_Globals.config[key] = saved
+
+
+def test_is_ISM_of_any_needs_a_contiguous_part_of_a_longer_chain():
+    ism = TranscriptFiltering.is_ISM_of_any
+    full = ("I:1", "I:2", "I:3")
+    assert ism(("I:1", "I:2"), [full])
+    assert ism(("I:2",), [full])
+    assert not ism(("I:1", "I:3"), [full])
+    assert not ism(full, [full])
+    assert not ism(("I:2", "I:4"), [full])

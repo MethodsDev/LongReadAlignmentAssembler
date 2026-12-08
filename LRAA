@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # encoding: utf-8
 
-VERSION = "v0.52.0"
+VERSION = "v0.53.0"
 LRAA_VERSION_COMMENT = f"# LRAA version {VERSION}"
 
 import sys, os, re
@@ -1474,7 +1474,7 @@ def main():
         type=int,
         required=False,
         default=LRAA_Globals.config["min_FSM_reads_retain_isoform"],
-        help="retain the last isoform carrying a splice pattern when this many reads match its intron chain exactly; overrides the isoform-fraction and unique-read-fraction filters, which are relative to gene expression. 0 disables (default: {})".format(
+        help="retain the last isoform carrying a splice pattern when this many reads match its intron chain exactly; overrides the isoform-fraction and unique-read-fraction filters, which are relative to gene expression. Conditions: config keys min_FSM_frac_retain_isoform and FSM_retain_excludes_ISM. 0 disables (default: {})".format(
             LRAA_Globals.config["min_FSM_reads_retain_isoform"]
         ),
     )
@@ -3065,6 +3065,9 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     # False admits junctions whatever their splice motif (Splice_graph.py), so it
     # decides which introns the graph has.
     "require_canonical_splice_motif",
+    # The read-support exemption from low-frequency intron pruning does too.
+    "min_reads_retain_alt_intron",
+    "min_frac_retain_alt_intron",
 ]
 
 

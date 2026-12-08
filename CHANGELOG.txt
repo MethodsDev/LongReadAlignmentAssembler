@@ -1,3 +1,28 @@
+v0.53.0
+
+Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only
+runs are unchanged.
+
+- Low-fraction isoforms with direct read evidence are kept. The isoform-fraction and
+  unique-read-fraction filters no longer remove the last isoform carrying a splice pattern when
+  at least min_FSM_reads_retain_isoform (5; was 0, off) reads match its intron chain exactly,
+  those reads are at least min_FSM_frac_retain_isoform (0.0005) of the gene's reads, and the
+  chain is not a contiguous part of another standing isoform's chain (FSM_retain_excludes_ISM,
+  true).
+- Low-frequency introns are kept in the splice graph on the same terms, so that those isoforms
+  can be built: at least min_reads_retain_alt_intron (5) reads and min_frac_retain_alt_intron
+  (0.0005) of the dominant intron's. The splice-motif check and the collapsing of near-adjacent
+  splice boundaries apply as before.
+- Fix: the degradation-product prune treated an isoform that overlaps a longer one compatibly as
+  contained in it, and could remove an isoform that has an intron past the longer one's end. An
+  isoform with an intron the longer one lacks is now spared
+  (degradation_prune_requires_shared_introns, true).
+- All of these are LRAA config keys: set them with --config_update, or from the workflows with
+  config_update_json (LRAA.wdl) and init_/cluster_config_update_json (LRAA-singlecell.wdl).
+  Previous behaviour: {"min_FSM_reads_retain_isoform": 0, "min_reads_retain_alt_intron": 0,
+  "degradation_prune_requires_shared_introns": false}. cluster_config_update_json has a default
+  value ({"require_cap_for_new_TSS": true}); keep that key when overriding it.
+
 v0.52.0
 
 New opt-in single-nucleus mode, and an opt-in NNIC_artifact category in the SQANTI-like

@@ -918,7 +918,25 @@ config = {
     #
     # Only the last carrier is spared, so terminal variants of one chain do not
     # all survive on the strength of the reads they share. 0 disables.
-    "min_FSM_reads_retain_isoform": 0,
+    "min_FSM_reads_retain_isoform": 5,
+    # Conditions on that exemption. The chain's FSM reads must also make up at least
+    # this fraction of the gene's reads, since recurrent errors grow with depth...
+    "min_FSM_frac_retain_isoform": 0.0005,
+    # ...and the chain must not be a contiguous part of another standing isoform's
+    # chain: a truncated read matches such a fragment exactly, so FSM reads say
+    # nothing about whether it is real.
+    "FSM_retain_excludes_ISM": True,
+    # The same idea where low-frequency introns are pruned from the splice graph
+    # (min_alt_splice_freq), so that the isoforms above get built at all: an intron
+    # with at least this many reads and this fraction of the dominant intron's is
+    # kept. Near-adjacent boundary aggregation still applies. Discovery only: a
+    # quant-only graph keeps the introns of its models whatever their support.
+    # 0 disables.
+    "min_reads_retain_alt_intron": 5,
+    "min_frac_retain_alt_intron": 0.0005,
+    # A model that only overlaps a longer one, and has an intron the longer one lacks,
+    # cannot be its degradation product. True spares it from that prune.
+    "degradation_prune_requires_shared_introns": True,
     # "Uniquely assigned" means exclusively assignable: exactly one compatible
     # isoform. One definition feeds every consumer -- the novel-isoform floor and
     # frac_gene_unique_reads. unique_read_filter_min_frac no longer decides
