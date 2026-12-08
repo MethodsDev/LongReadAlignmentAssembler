@@ -936,7 +936,7 @@ config = {
     "min_frac_retain_alt_intron": 0.0005,
     # True: those reads must share one intron chain, as the FSM reads of an isoform do,
     # so a junction seen in many differently spliced reads does not qualify on their sum.
-    "retain_alt_intron_requires_shared_chain": True,
+    "retain_alt_intron_requires_shared_chain": False,
     # A model that only overlaps a longer one, and has an intron the longer one lacks,
     # cannot be its degradation product. True spares it from that prune.
     "degradation_prune_requires_shared_introns": True,

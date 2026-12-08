@@ -8,11 +8,12 @@ runs are unchanged.
   at least min_FSM_reads_retain_isoform (5; was 0, off) reads match its intron chain exactly,
   those reads are at least min_FSM_frac_retain_isoform (0.0005) of the gene's reads, and the
   chain is not a contiguous part of another standing isoform's chain (FSM_retain_excludes_ISM,
-  true).
+  true). A higher min_unique_reads_novel_isoform applies to the matching reads of novel isoforms.
 - Low-frequency introns are kept in the splice graph on the same terms, so that those isoforms
   can be built: at least min_reads_retain_alt_intron (5) reads and min_frac_retain_alt_intron
   (0.0005) of the dominant intron's. The splice-motif check and the collapsing of near-adjacent
-  splice boundaries apply as before.
+  splice boundaries apply as before. Option retain_alt_intron_requires_shared_chain (false):
+  count only reads that share one intron chain.
 - Fix: the degradation-product prune treated an isoform that overlaps a longer one compatibly as
   contained in it, and could remove an isoform that has an intron past the longer one's end. An
   isoform with an intron the longer one lacks is now spared

@@ -39,7 +39,7 @@ def test_defaults():
     assert config["FSM_retain_excludes_ISM"] is True
     assert config["min_reads_retain_alt_intron"] == 5
     assert config["min_frac_retain_alt_intron"] == 0.0005
-    assert config["retain_alt_intron_requires_shared_chain"] is True
+    assert config["retain_alt_intron_requires_shared_chain"] is False
     assert config["degradation_prune_requires_shared_introns"] is True
 
 
@@ -55,13 +55,13 @@ def test_quant_mode_prunes_as_before():
     assert _standing_introns(5, quant_mode=True) == {"100:500"}
 
 
-def test_reads_must_share_one_chain(monkeypatch):
+def test_shared_chain_option(monkeypatch):
+    assert _standing_introns(20, chain_reads=4) == BOTH
+    monkeypatch.setitem(
+        LRAA_Globals.config, "retain_alt_intron_requires_shared_chain", True
+    )
     assert _standing_introns(20, chain_reads=4) == {"100:500"}
     assert _standing_introns(20, chain_reads=5) == BOTH
-    monkeypatch.setitem(
-        LRAA_Globals.config, "retain_alt_intron_requires_shared_chain", False
-    )
-    assert _standing_introns(20, chain_reads=4) == BOTH
 
 
 def test_zero_disables(monkeypatch):
