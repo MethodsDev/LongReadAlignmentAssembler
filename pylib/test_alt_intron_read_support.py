@@ -17,11 +17,14 @@ from GenomeFeature import Intron
 from Splice_graph import Splice_graph
 
 
-def _standing_introns(alt_reads, quant_mode=False, top_reads=10000):
+def _standing_introns(alt_reads, quant_mode=False, top_reads=10000, chain_reads=None):
     sg = Splice_graph()
     sg._contig_acc, sg._contig_strand, sg._quant_mode = "chrT", "+", quant_mode
     for rend, reads in ((500, top_reads), (900, alt_reads)):
         sg._intron_objs[f"100:{rend}"] = Intron("chrT", 100, rend, "+", reads)
+    sg._intron_best_chain_support[(100, 900)] = (
+        alt_reads if chain_reads is None else chain_reads
+    )
     sg._prune_spurious_introns_shared_boundary("left")
     return set(sg._intron_objs)
 
@@ -36,6 +39,7 @@ def test_defaults():
     assert config["FSM_retain_excludes_ISM"] is True
     assert config["min_reads_retain_alt_intron"] == 5
     assert config["min_frac_retain_alt_intron"] == 0.0005
+    assert config["retain_alt_intron_requires_shared_chain"] is True
     assert config["degradation_prune_requires_shared_introns"] is True
 
 
@@ -49,6 +53,15 @@ def test_read_count_and_fraction_must_both_be_met():
 
 def test_quant_mode_prunes_as_before():
     assert _standing_introns(5, quant_mode=True) == {"100:500"}
+
+
+def test_reads_must_share_one_chain(monkeypatch):
+    assert _standing_introns(20, chain_reads=4) == {"100:500"}
+    assert _standing_introns(20, chain_reads=5) == BOTH
+    monkeypatch.setitem(
+        LRAA_Globals.config, "retain_alt_intron_requires_shared_chain", False
+    )
+    assert _standing_introns(20, chain_reads=4) == BOTH
 
 
 def test_zero_disables(monkeypatch):

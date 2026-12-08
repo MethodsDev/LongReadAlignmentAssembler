@@ -100,6 +100,8 @@ class Splice_graph:
         self._input_transcript_rend_boundaries = set()
         self._input_transcript_exon_coords_itree = itree.IntervalTree()
         self._quant_mode = False  # set per build
+        # (lend, rend) => weighted reads of the best supported intron chain with it
+        self._intron_best_chain_support = dict()
 
         self._input_transcripts_introns = dict()  # "lend:rend" => intron_obj
 
@@ -304,6 +306,7 @@ class Splice_graph:
         self._region_rend = region_rend
         self._restrict_splice_type = restrict_splice_type
         self._quant_mode = quant_mode
+        self._intron_best_chain_support = dict()
 
         ## do the work:
 
@@ -733,6 +736,15 @@ class Splice_graph:
 
         intron_splice_site_support = defaultdict(int)
 
+        # weighted reads per intron chain, for retain_alt_intron_requires_shared_chain
+        chain_counter = (
+            defaultdict(float)
+            if not quant_mode
+            and LRAA_Globals.config["min_reads_retain_alt_intron"] > 0
+            and LRAA_Globals.config["retain_alt_intron_requires_shared_chain"]
+            else None
+        )
+
         # get read alignments
         # - illumina and pacbio reads filtered based on tech-specific min per_id
         # - pretty alignments: store the pysam alignment record along with inferred transcript exons segments.
@@ -922,6 +934,16 @@ class Splice_graph:
                 logger.debug(
                     "\tread {} : introns found: {}".format(read_name, str(introns_list))
                 )
+                if chain_counter is not None and introns_list:
+                    chain_counter[
+                        tuple(
+                            (left[1] + 1, right[0] - 1)
+                            for left, right in zip(
+                                alignment_segments, alignment_segments[1:]
+                            )
+                        )
+                    ] += read_weight
+
                 for intron in introns_list:
                     intron_counter[intron] += read_weight
                     intron_to_read_types[intron].add(read_type)
@@ -972,6 +994,12 @@ class Splice_graph:
                     total_read_alignments_used, total_bases_added
                 )
             )
+
+        if chain_counter:
+            for chain, count in chain_counter.items():
+                for intron_coords in chain:
+                    if count > self._intron_best_chain_support.get(intron_coords, 0):
+                        self._intron_best_chain_support[intron_coords] = count
 
         # retain only those introns that meet the min threshold
         for intron_coords, count in intron_counter.items():
@@ -2387,7 +2415,12 @@ class Splice_graph:
         if self._quant_mode:
             return False
         min_reads = LRAA_Globals.config["min_reads_retain_alt_intron"]
-        return min_reads > 0 and intron.get_read_support() >= max(
+        support = (
+            self._intron_best_chain_support.get(tuple(intron.get_coords()), 0)
+            if LRAA_Globals.config["retain_alt_intron_requires_shared_chain"]
+            else intron.get_read_support()
+        )
+        return min_reads > 0 and support >= max(
             min_reads,
             LRAA_Globals.config["min_frac_retain_alt_intron"] * dominant_support,
         )

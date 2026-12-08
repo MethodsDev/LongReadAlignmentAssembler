@@ -3068,6 +3068,7 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     # The read-support exemption from low-frequency intron pruning does too.
     "min_reads_retain_alt_intron",
     "min_frac_retain_alt_intron",
+    "retain_alt_intron_requires_shared_chain",
 ]
 
 
