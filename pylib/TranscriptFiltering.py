@@ -1042,6 +1042,11 @@ def filter_isoforms_by_min_isoform_fraction(
                     and transcript_pattern
                     and pattern_carriers_standing[transcript_pattern] == 1
                     and num_FSM_reads >= min_FSM_reads_retain_isoform
+                    # a stricter minimum set for novel isoforms still applies
+                    and (
+                        transcript.has_novel_splice_pattern() is not True
+                        or num_FSM_reads >= min_unique_reads_novel_isoform
+                    )
                     and get_isoform_FSM_read_weight(transcript, frac_read_assignments)
                     >= LRAA_Globals.config["min_FSM_frac_retain_isoform"]
                     * gene_read_count
