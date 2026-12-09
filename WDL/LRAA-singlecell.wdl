@@ -847,6 +847,9 @@ workflow LRAA_singlecell_wf {
         HiFi = HiFi,
         oversimplify = oversimplify,
         polyA_known = polyA_known,
+        # Passed down so the cluster-guided discovery runs and the final pooled quant
+        # follow this setting (that workflow has its own input, default true).
+        rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
         no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
         cluster_config_update_json = cluster_config_update_json,
         merge_config_update_json = merge_config_update_json,
