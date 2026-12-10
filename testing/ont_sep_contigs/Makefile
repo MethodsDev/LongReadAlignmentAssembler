@@ -25,6 +25,16 @@ test_subdirs:
 # here is that all 11 reference transcripts are now recovered with exact
 # structure rather than 10, which is the intended effect of that change rather
 # than drift -- re-measure before re-pinning again if this moves.
+#
+# Re-pinned in v0.53.0, adding 6 'j' (11 '=' and the 'u' unchanged).  v0.53.0 keeps a
+# low-frequency alternative intron when >=5 reads carry it (min_reads_retain_alt_intron,
+# min_frac_retain_alt_intron).  Every read behind the 6 new introns comes, by its NanoSim
+# read name, from a transcript whose true intron is 8-10 nt away on one side: the aligner
+# placed the junction on a neighbouring canonical splice site, for about 1% of a deep
+# junction's reads.  These are artefacts of the rule, kept knowingly: on real ONT data
+# (MORF ONT, SG-NEx) the rule recovers more true isoforms than it adds false ones, and
+# read counts alone do not separate such shifts from real alternative splice sites a few
+# nt apart.  Setting min_reads_retain_alt_intron to 0 restores the previous result.
 test_minigenome:
 	../../LRAA --genome minigenome.fa --bam ONT_sim_alignments.mm2.bam -d --verbose --no_cleanup --no_chunk --no_stream_reads 2>&1 | tee run.log
 	gffcompare -r minigenome.gtf LRAA.LRAA.ref-free.gtf

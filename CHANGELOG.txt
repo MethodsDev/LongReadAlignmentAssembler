@@ -23,6 +23,14 @@ runs are unchanged.
   Previous behaviour: {"min_FSM_reads_retain_isoform": 0, "min_reads_retain_alt_intron": 0,
   "degradation_prune_requires_shared_introns": false}. cluster_config_update_json has a default
   value ({"require_cap_for_new_TSS": true}); keep that key when overriding it.
+- LRAA-singlecell.wdl passes rescue_unassigned_reads_via_transcriptome_alignment on to the
+  cluster-guided discovery runs and the final pooled quant, which used their own default (true).
+  No change at the default.
+
+Known issue: with error-prone reads (ONT), the low-frequency intron rule can keep a junction
+that the aligner placed on a neighbouring canonical splice site a few nt from the true one, once
+a deeply covered junction has 5 or more such reads. Set min_reads_retain_alt_intron to 0 to turn
+the rule off.
 
 v0.52.0
 
