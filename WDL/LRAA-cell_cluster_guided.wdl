@@ -15,6 +15,14 @@ workflow LRAA_cell_cluster_guided {
 
         File inputBAM
         File cell_clusters_info
+        # Per-cluster isoform discovery runs only for clusters with at least this many
+        # cells. Cells of smaller clusters still count in the pooled discovery that guides
+        # this workflow, in the final quant on the merged GTF, and in their own cluster's
+        # final pseudobulk and the single-cell matrices.
+        Int min_cells_for_cluster_discovery = 50
+        # The run fails before any per-cluster discovery unless clusters at or above
+        # min_cells_for_cluster_discovery hold at least this fraction of the clustered cells.
+        Float min_fraction_cells_cluster_guided = 0.75
 
         File? annot_gtf
 
@@ -216,6 +224,9 @@ workflow LRAA_cell_cluster_guided {
             # input is what keeps them from doing whole-library work for a run that
             # analyzes a few contigs. inputBAM itself is untouched.
             main_chromosomes = main_chromosomes,
+            # quant-only mode runs no per-cluster discovery, so it keeps every cluster bam
+            min_cells_per_cluster = if quant_only_cluster_guided then 0 else min_cells_for_cluster_discovery,
+            min_fraction_cells_kept = min_fraction_cells_cluster_guided,
             docker = docker,
      }
 
@@ -625,6 +636,9 @@ workflow LRAA_cell_cluster_guided {
      }
 
      output {
+         # cluster <tab> cells for each cluster below min_cells_for_cluster_discovery
+         # (no per-cluster discovery run); empty when none
+         File clusters_below_min_cells = partition_bam_by_cell_cluster.clusters_below_min_cells
          # final outputs
          File? LRAA_final_gtf = lraa_merge_gtf_task.mergedGTF
          File? LRAA_final_gtf_tracking = lraa_merge_gtf_task.mergedTracking

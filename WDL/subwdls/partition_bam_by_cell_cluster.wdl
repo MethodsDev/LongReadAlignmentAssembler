@@ -25,6 +25,13 @@ task partition_bam_by_cell_cluster {
         # is handed (LRAA:2420-2421), so restricting these bams does make those
         # denominators subset-relative -- per cluster, as they already were.
         String main_chromosomes = ""
+        # Clusters with fewer cells than this in cell_clusters_info get no bam (0 keeps
+        # every cluster). The cluster-guided workflow uses it to skip per-cluster
+        # discovery for small clusters; their cells stay in every whole-library step.
+        Int min_cells_per_cluster = 0
+        # With min_cells_per_cluster set: fail unless clusters at or above it hold at
+        # least this fraction of the clustered cells.
+        Float min_fraction_cells_kept = 0.0
         String docker
         Int cpu = 8
         Int? memoryGB
@@ -112,6 +119,28 @@ task partition_bam_by_cell_cluster {
             echo "stripped cell_barcode/cluster header from cell_clusters_info" >&2
         fi
 
+        if [ ~{min_cells_per_cluster} -gt 0 ]; then
+            awk -F'\t' -v m=~{min_cells_per_cluster} 'NF < 2 || $2 == "" { next } NR==FNR { n[$2]++; next } n[$2] >= m' \
+                "$CLUSTERS" "$CLUSTERS" > clusters.min_cells.tsv
+            awk -F'\t' -v m=~{min_cells_per_cluster} 'NF >= 2 && $2 != "" { n[$2]++ } END { for (c in n) if (n[c] < m) printf "%s\t%d\n", c, n[c] }' \
+                "$CLUSTERS" | sort > clusters_below_min_cells.tsv
+            if [ -s clusters_below_min_cells.tsv ]; then
+                echo "clusters with fewer than ~{min_cells_per_cluster} cells, no per-cluster bam:" >&2
+                cat clusters_below_min_cells.tsv >&2
+            fi
+            N_ALL=$(awk -F'\t' 'NF >= 2 && $2 != ""' "$CLUSTERS" | wc -l)
+            N_KEPT=$(wc -l < clusters.min_cells.tsv)
+            echo "cells in clusters with >= ~{min_cells_per_cluster} cells: $N_KEPT of $N_ALL" >&2
+            if ! awk -v k="$N_KEPT" -v a="$N_ALL" -v f=~{min_fraction_cells_kept} 'BEGIN { exit !(a > 0 && k > 0 && k / a >= f) }'; then
+                echo "ERROR: only $N_KEPT of $N_ALL clustered cells are in clusters of at least ~{min_cells_per_cluster} cells (required fraction ~{min_fraction_cells_kept})." >&2
+                echo "Cluster-guided isoform discovery would leave out too many cells, so it is not run." >&2
+                echo "Use the LRAA init (pooled pseudobulk) results of this run, or lower min_cells_for_cluster_discovery / min_fraction_cells_cluster_guided." >&2
+                exit 1
+            fi
+            CLUSTERS="$(pwd)/clusters.min_cells.tsv"
+        else
+            : > clusters_below_min_cells.tsv
+        fi
         mkdir partitioned_bams
         cd partitioned_bams/
 
@@ -142,6 +171,8 @@ task partition_bam_by_cell_cluster {
         # Same cluster names and the same sort order as the BAMs above, so index i
         # of each array refers to the same cluster.
         Array[File] partitioned_cell_lists = glob("partitioned_bams/*.cells.txt")
+        # cluster <tab> cell count for each cluster left out by min_cells_per_cluster
+        File clusters_below_min_cells = "clusters_below_min_cells.tsv"
     }
 
     runtime {

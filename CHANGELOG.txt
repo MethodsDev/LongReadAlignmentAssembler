@@ -1,3 +1,14 @@
+devel (next release)
+
+- Cluster-guided single-cell mode runs per-cluster isoform discovery only for clusters with at
+  least min_cells_for_cluster_discovery (50) cells (LRAA-singlecell.wdl and
+  LRAA-cell_cluster_guided.wdl input). Cells of smaller clusters stay in the initial pooled
+  discovery, the final pooled quant on the merged GTF, their cluster's pseudobulk and the
+  single-cell matrices; the clusters left out are written to clusters_below_min_cells. The run
+  stops before per-cluster discovery when the clusters kept hold less than
+  min_fraction_cells_cluster_guided (0.75) of the clustered cells; use the initial pooled
+  results in that case. Quant-only runs are unchanged.
+
 v0.53.0
 
 Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only

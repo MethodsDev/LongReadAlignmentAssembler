@@ -442,6 +442,13 @@ workflow LRAA_singlecell_wf {
     String docker = "us-central1-docker.pkg.dev/methods-dev-lab/lraa/lraa-core:latest"
     String docker_sc = "us-central1-docker.pkg.dev/methods-dev-lab/lraa/lraa-sc:latest"
 
+    # Cell clusters with fewer cells get no cluster-guided isoform discovery of their
+    # own; their cells stay in the initial pooled discovery and in the final quant.
+    Int min_cells_for_cluster_discovery = 50
+    # Stop before cluster-guided discovery (init pseudobulk results only) unless the
+    # clusters kept above hold at least this fraction of the clustered cells.
+    Float min_fraction_cells_cluster_guided = 0.75
+
     # Seurat clustering parameters (forwarded to Seurat subworkflow)
     Int min_cells = 10
     Int min_features = 1000
@@ -836,6 +843,8 @@ workflow LRAA_singlecell_wf {
         referenceGenome = referenceGenome,
         inputBAM = inputBAM,
         cell_clusters_info = cluster_assignments_file,
+        min_cells_for_cluster_discovery = min_cells_for_cluster_discovery,
+        min_fraction_cells_cluster_guided = min_fraction_cells_cluster_guided,
         annot_gtf = if quant_only then initial_annot_gtf else init_gtf_file,
         # The initial (pooled-read) catalog also enters the cross-cluster merge as
         # --pooled_gtf, so structures and TSS/PolyA sites the pooled reads support but
@@ -1094,6 +1103,7 @@ workflow LRAA_singlecell_wf {
 
     # Convenience tarballs and matrices from the cluster-guided phase
     File? partitioned_cluster_bams_tar = cluster_guided.LRAA_partitioned_cluster_bams_tar
+    File? clusters_below_min_cells = cluster_guided.clusters_below_min_cells
     # One quant.expr per cluster: the pooled final quantification summed over the
     # cluster's cells.
     File? final_cluster_exprs_tar = cluster_guided.LRAA_final_cluster_exprs_tar
