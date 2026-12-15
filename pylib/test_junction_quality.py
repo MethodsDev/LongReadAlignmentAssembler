@@ -105,3 +105,11 @@ def test_locus_support_ratio_long_spanning_intron():
     ratios = JunctionQuality.locus_support_ratios(introns)
     assert ratios[(10, 100000)] == 1.0
     assert ratios[(100 + 10 * 4999, 105 + 10 * 4999)] == 1 / 200
+
+
+def test_alignment_past_the_contig_end_does_not_fail():
+    # downstream block runs 5 bases past the contig end
+    short_genome = GENOME[:55]
+    q = _spliced(GENOME[0:20], GENOME[40:60])
+    out = list(JunctionQuality.read_junction_cleanliness(_read("20M20N20M", q), short_genome, 20))
+    assert out == [(21, 40, True)]

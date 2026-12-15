@@ -71,7 +71,8 @@ def _window_has_error(block, lo, hi, upstream, query_seq, contig_seq):
 
     An insertion sits between two reference bases. It falls in the upstream window when the base
     before it is inside, and in the downstream window when the base after it is inside.
-    Mismatches against an N, in the read or the genome, are not errors.
+    Mismatches against an N, in the read or the genome, are not errors, and bases an
+    alignment places past the end of the contig sequence are not compared.
     """
     for op, ref_start, query_start, length in block:
         if op == _INS:
@@ -85,7 +86,7 @@ def _window_has_error(block, lo, hi, upstream, query_seq, contig_seq):
             continue
         if op == _DEL:
             return True
-        for pos in range(a, b + 1):
+        for pos in range(a, min(b, len(contig_seq) - 1) + 1):
             genome_base = contig_seq[pos].upper()
             read_base = query_seq[query_start + (pos - ref_start)].upper()
             if genome_base != read_base and genome_base != "N" and read_base != "N":
