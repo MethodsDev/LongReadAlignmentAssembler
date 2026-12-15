@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+
+"""Build the rDNA mask bed that LRAA builds for a genome, for the read-counting utilities that
+take --rdna_mask_bed (util/sc/site_read_support_to_sparse_matrix.py,
+util/sc/site_usage/classify_site_pairs_by_splicing.py, util/sc/diff_iso_usage/alt_termini_read_check.py,
+...). With it they discard the reads LRAA discards: alignments overlapping rDNA-repeat copies in the
+genome (pylib/RdnaMask.py).
+
+LRAA aligns an rDNA repeat-unit fasta (by default the bundled human cassette,
+resources/human_rDNA_cassette.fa) to the genome with minimap2, keeps hits of at least
+rdna_mask_min_hit_length bp at rdna_mask_min_per_id % identity, pads them by rdna_mask_pad bp and
+merges them. This script calls the same code with LRAA's default settings, so its bed is the one an
+LRAA run on that genome uses (a local LRAA run also leaves it in
+__<output_prefix>.rdna_mask_cache/rdna_mask.<key>.bed). For another organism give its rDNA unit with
+--rdna_mask_fasta, as for LRAA.
+
+Needs minimap2 on the PATH. Aligning the ~43 kb cassette to a whole human genome takes about a minute,
+with minimap2 indexing the genome (several GB of memory).
+
+When the genome has no rDNA-like sequence the bed is written empty: a mask with no regions.
+"""
+
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "pylib"))
+import RdnaMask  # noqa: E402
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--genome", required=True, help="genome fasta, the one the reads were aligned to")
+    p.add_argument("--output", required=True, help="output bed (contig, start, end)")
+    p.add_argument("--rdna_mask_fasta", default=None,
+                   help=f"rDNA repeat-unit fasta (default: {RdnaMask.DEFAULT_RDNA_CASSETTE_FASTA})")
+    p.add_argument("--CPU", type=int, default=4, help="minimap2 threads")
+    a = p.parse_args()
+
+    if not os.path.exists(a.genome):
+        sys.exit(f"genome fasta not found: {a.genome}")
+    fasta = RdnaMask.resolve_rdna_fasta(a.rdna_mask_fasta)
+    with tempfile.TemporaryDirectory(prefix="rdna_mask.", dir=os.path.dirname(os.path.abspath(a.output))) as tmp:
+        bed = RdnaMask.build_rdna_mask_bed(a.genome, fasta, cache_dir=tmp, threads=a.CPU)
+        if bed is None:
+            open(a.output, "w").close()
+            print(f"no rDNA-like sequence found in {a.genome}: wrote an empty mask {a.output}", file=sys.stderr)
+            return
+        shutil.copyfile(bed, a.output)
+    n = sum(1 for _ in open(a.output))
+    print(f"wrote {a.output}: {n} region(s)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
