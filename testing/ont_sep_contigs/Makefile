@@ -35,6 +35,12 @@ test_subdirs:
 # (MORF ONT, SG-NEx) the rule recovers more true isoforms than it adds false ones, and
 # read counts alone do not separate such shifts from real alternative splice sites a few
 # nt apart.  Setting min_reads_retain_alt_intron to 0 restores the previous result.
+#
+# Re-pinned in v0.54.0, back to 11 '=' and 1 'u'.  Junction-quality pruning
+# (junction_clean_*) removes all 6 shifted introns: each is minor at its locus and has
+# fewer than 2 reads aligned without a mismatch or indel within 5 nt of its splice
+# sites.  With junction_clean_min_reads 0, 5 of the 6 'j' return (the novel-isoform FSM
+# floor alone removes one).
 test_minigenome:
 	../../LRAA --genome minigenome.fa --bam ONT_sim_alignments.mm2.bam -d --verbose --no_cleanup --no_chunk --no_stream_reads 2>&1 | tee run.log
 	gffcompare -r minigenome.gtf LRAA.LRAA.ref-free.gtf
