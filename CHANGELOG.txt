@@ -37,6 +37,12 @@ Also in this version:
   stops before per-cluster discovery when the clusters kept hold less than
   min_fraction_cells_cluster_guided (0.75) of the clustered cells; use the initial pooled
   results in that case. Quant-only runs are unchanged.
+- Resumed runs reuse only work done with the same settings. A finished per-(contig, strand) shard
+  left under __<output_prefix>.contigtmp (by --no_cleanup, --debug or an interrupted run) records
+  the LRAA version, configuration and input files it was made with, and a rerun with any of these
+  changed recomputes it; shards from earlier versions are always recomputed. The cached read
+  count <bam>.mapped_primary.count is recomputed when the bam's path, size or modification time
+  differs from the one it was counted from.
 
 v0.53.0
 

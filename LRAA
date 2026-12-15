@@ -3737,6 +3737,127 @@ def _open_text(path, mode="rt"):
     return open(path, mode)
 
 
+# Config keys that only size or report the run and cannot change a shard's contents.
+# Everything else in LRAA_Globals.config is part of the shard fingerprint, so a key
+# added later is covered without an edit here; a key wrongly left in only costs a
+# recompute, never a stale reuse.
+_SHARD_FINGERPRINT_INERT_CONFIG_KEYS = frozenset(
+    {
+        "cpu_budget",
+        "tool_threads",
+        "component_workers",
+        "unit_artifact_token",
+        "no_cleanup",
+        "verbose_logging",
+        "resource_monitor_enabled",
+        "resource_monitor_interval",
+        "resource_monitor_include_children",
+    }
+)
+
+# Job fields that are scheduling or logging plumbing rather than inputs.
+_SHARD_FINGERPRINT_INERT_JOB_KEYS = frozenset(
+    {
+        "unit_id",
+        "work_unit",  # keyed below by contig, strand and region, not by cost
+        "config_overrides",  # keyed below, minus the inert keys
+        "TOOL_THREADS",
+        "COMPONENT_WORKERS",
+        "core_lease",
+        "REDIRECT_STDERR",
+        "VERBOSE",
+        "NO_CLEANUP",
+        "skip",
+        "resume_root",
+        "shard_fingerprint",
+    }
+)
+
+_SHARD_FINGERPRINT_FILE_KEYS = (
+    "genome_fasta_filename",
+    "bam_file_for_sg",
+    "bam_file_for_quant",
+    "bam_file_for_priors",
+    "input_gtf",
+)
+
+
+def _shard_settings_fingerprint(job):
+    """Digest of everything that decides one contig/strand shard's outputs.
+
+    Written into the shard's `.ok` by the worker and compared on resume. Before this,
+    `.ok` said only "ok", so a run started in a directory that still held
+    `__<prefix>.contigtmp/` (an interrupted run, --no_cleanup, --debug) reused every
+    finished shard whatever its settings had been: a rerun with a different
+    --config_update, --HiFi, --pasa_mode, --gtf or --quant_only merged the old run's
+    models and counts as its own.
+    """
+
+    def _norm(v):
+        if isinstance(v, (set, frozenset)):
+            return sorted(_norm(x) for x in v)
+        if isinstance(v, dict):
+            return {str(k): _norm(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [_norm(x) for x in v]
+        if isinstance(v, str) and v and os.path.isfile(v):
+            # a path-valued setting (polyA_known, rdna_mask_fasta, ...): key the file
+            return f"{v}@{Util_funcs.file_identity_token(v)}"
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        # Derived objects (rdna_mask_intervals) are keyed through the inputs they
+        # are built from (genome identity, rdna_mask_fasta), not by value.
+        return f"<{type(v).__name__}>"
+
+    payload = {"lraa_version": VERSION}
+    cfg = job.get("config_overrides") or {}
+    payload["config"] = {
+        k: _norm(v)
+        for k, v in cfg.items()
+        if k not in _SHARD_FINGERPRINT_INERT_CONFIG_KEYS
+    }
+    unit = job["work_unit"]
+    payload["unit"] = [unit.contig_acc, unit.contig_strand, _norm(unit.region)]
+    for k in _SHARD_FINGERPRINT_FILE_KEYS:
+        v = job.get(k)
+        payload[k] = Util_funcs.file_identity_token(v) if v else None
+    for k, v in job.items():
+        if k in _SHARD_FINGERPRINT_INERT_JOB_KEYS or k in _SHARD_FINGERPRINT_FILE_KEYS:
+            continue
+        payload[k] = _norm(v)
+    blob = json.dumps(payload, sort_keys=True, default=str)
+    return "settings:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _shard_checkpoint_matches(ok_path, fingerprint):
+    try:
+        with open(ok_path, "rt") as fh:
+            return fh.readline().strip() == fingerprint
+    except OSError:
+        return False
+
+
+def _discard_mismatched_shard_checkpoint(ok_path, fingerprint):
+    """Remove a shard's `.ok` if it was written under other settings. True if removed.
+
+    A legacy `.ok` holding just "ok" never matches, so shards from older runs are
+    recomputed rather than trusted. Not ambiguous like the two-encoding case: the shard
+    is known to be wrong for this run, so its checkpoint simply goes.
+    """
+    if not os.path.exists(ok_path) or _shard_checkpoint_matches(ok_path, fingerprint):
+        return False
+    logger.debug(
+        "shard checkpoint %s was written with different settings or by an older LRAA; "
+        "discarding it",
+        ok_path,
+    )
+    try:
+        os.unlink(ok_path)
+    except FileNotFoundError:
+        pass
+    return True
+
+
 def _invalidate_ambiguous_shard(shard_prefix, stale_track):
     """Make a shard of unknowable provenance unreusable, crash-safely.
 
@@ -4688,6 +4809,9 @@ def _run_jobs_schedule_and_merge(
         j["REDIRECT_STDERR"] = redirect_stderr
         j["VERBOSE"] = VERBOSE
         j["NO_CLEANUP"] = bool(NO_CLEANUP)
+        # After the allocation is written into config_overrides, which the fingerprint
+        # excludes anyway: a resume at a different --cpu_budget still matches.
+        j["shard_fingerprint"] = _shard_settings_fingerprint(j)
 
     LRAA_Globals.config["tool_threads"] = allocation.tool_threads
     LRAA_Globals.config["component_workers"] = allocation.component_workers
@@ -4702,6 +4826,7 @@ def _run_jobs_schedule_and_merge(
     # Mark completed jobs for resume if allowed
     if not NO_RESUME_PARALLEL:
         resumed = 0
+        shard_counts = {"checkpointed": 0, "discarded": 0}
         for j in jobs:
             tmp_root_new = f"__{j['output_prefix']}.contigtmp"
             tmp_root_old = f"{j['output_prefix']}.contigtmp"
@@ -4730,6 +4855,13 @@ def _run_jobs_schedule_and_merge(
                 ) or os.path.exists(
                     f"{p}{GeneBodyAssigner.gene_body_tracking_suffix()}"
                 )
+                if os.path.exists(ok_path):
+                    shard_counts["checkpointed"] += 1
+                    if _discard_mismatched_shard_checkpoint(
+                        ok_path, j["shard_fingerprint"]
+                    ):
+                        shard_counts["discarded"] += 1
+                        return False, False
                 complete = (
                     os.path.exists(ok_path)
                     and have_expr
@@ -4776,6 +4908,13 @@ def _run_jobs_schedule_and_merge(
                 # root, whose tracking this run's suffix does not name.
                 j["resume_root"] = tmp_root_new if complete_new else tmp_root_old
                 resumed += 1
+        if shard_counts["discarded"]:
+            logger.warning(
+                "discarded %d of %d checkpointed shards completed with different "
+                "settings or an older LRAA; recomputing",
+                shard_counts["discarded"],
+                shard_counts["checkpointed"],
+            )
         if resumed:
             logger.info(
                 f"Resuming {resumed} completed contig/strand jobs from previous run"
@@ -5651,7 +5790,7 @@ def _contig_job_runner(job):
         # write completion checkpoint so master can resume gracefully
         try:
             with open(f"{tmp_prefix}.ok", "wt") as ofh:
-                print("ok", file=ofh)
+                print(job.get("shard_fingerprint") or "ok", file=ofh)
         except Exception:
             pass
     except Exception:
@@ -8539,10 +8678,35 @@ def count_reads_from_bam(bam_filename):
 
     The cache filename records the counting policy so a stale .count written under
     the older all-records semantics is never reused.
+
+    The filename is the bam's BASENAME in the cwd, so it cannot tell two bams apart:
+    a different or regenerated bam with the same basename would reuse the old count.
+    The bam's identity (resolved path, size, mtime) is therefore stored beside it in
+    `<count>.identity` and the count is recomputed when it differs or is absent (a
+    count written before the sidecar existed). The count file itself stays one number,
+    since tools read it directly.
     """
 
     read_count_file = os.path.basename(bam_filename) + ".mapped_primary.count"
-    if not os.path.exists(read_count_file):
+    identity_file = read_count_file + ".identity"
+    bam_identity = Util_funcs.file_identity_token(bam_filename)
+
+    cached_identity = None
+    if os.path.exists(read_count_file) and os.path.exists(identity_file):
+        with open(identity_file, "rt") as fh:
+            cached_identity = fh.read().strip()
+    if cached_identity != bam_identity:
+        if os.path.exists(read_count_file):
+            logger.info(
+                "%s was not written for %s (no or different bam identity); recounting",
+                read_count_file,
+                bam_filename,
+            )
+        # Sidecar first: a crash after this leaves no identity, which means recount.
+        try:
+            os.remove(identity_file)
+        except FileNotFoundError:
+            pass
         tmp_path = f"{read_count_file}.tmp"
         threads = _resolve_singleton_stage_threads()
         samtools_cmd = [
@@ -8577,6 +8741,9 @@ def count_reads_from_bam(bam_filename):
                 pass
             raise
         os.rename(tmp_path, read_count_file)
+        with open(identity_file + ".tmp", "wt") as fh:
+            print(bam_identity, file=fh)
+        os.rename(identity_file + ".tmp", identity_file)
 
     with open(read_count_file, "rt") as fh:
         count = next(fh)

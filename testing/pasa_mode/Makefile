@@ -11,4 +11,4 @@ test:
 	python3 check_pasa_mode.py fixture/expected.tsv $(PREFIX).LRAA.ref-free.gtf
 
 clean:
-	rm -rf $(PREFIX).LRAA.* __$(PREFIX).* __init_clusters.tsv __read_tracking __alignment_cache *.mapped_primary.count
+	rm -rf $(PREFIX).LRAA.* __$(PREFIX).* __init_clusters.tsv __read_tracking __alignment_cache *.mapped_primary.count*
