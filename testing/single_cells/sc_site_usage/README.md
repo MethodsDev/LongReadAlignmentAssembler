@@ -22,8 +22,9 @@ full, genome-wide analysis:
 ## Running it
 
 ```
-make test          # the pipeline, then check_results.py (about 3 min with CPU=4)
+make test          # the pipeline, then check_results.py (about 6 min with CPU=4)
 make test CPU=8
+make test_string_labels   # also rerun it with clusters named CT00..CT13 and compare (same calls; DEXSeq statistics to fitting precision)
 make figures       # read-track figures for the showcase events (read_tracks.*.pdf)
 make clean
 ```
@@ -54,10 +55,10 @@ full data set). Everything is restricted to the seven genes' spans +/- 1 kb.
 | file | what |
 |------|------|
 | `reads.bam` | aligned reads (minimap2 splice:hq) with `CB` cell barcodes; primary alignments, base qualities and unused tags dropped |
-| `cell_clusters.tsv` | cell barcode -> Seurat cluster |
+| `cell_clusters.tsv` | cell barcode -> Seurat cluster (labels may also be names; `make test_string_labels`) |
 | `cluster_cell_types.tsv` | cluster -> majority cell type (figure labels only) |
 | `sites.TSS.bed`, `sites.PolyA.bed` | LRAA's integrated TSS / PolyA site beds from a run predating `--pooled_gtf` in the merge (cluster-guided sites, plus initial-run sites farther than 50 nt from every cluster-guided site; `util/integrate_TSS_PolyA_sites.py`). Newer runs' final beds already include those sites |
-| `models.gtf` | LRAA isoform models, transcript ids prefixed with the gene symbol (`SELENOH^t:chr11:+:comp-569:iso-10`) |
+| `models.gtf` | LRAA isoform models, transcript ids prefixed with the gene symbol (`SYMBOL^t:<chrom>:<strand>:comp-<n>:iso-<m>`) |
 | `gene_trans_map.tsv` | LRAA transcript id -> symbol-prefixed gene / transcript ids |
 | `cluster_quant.tar.gz` | per-cluster `quant.expr` (for unique full-splice-match read counts per isoform) |
 | `tracking.tsv.gz` | per-cluster read-to-isoform assignments (`quant.tracking`), for the read-track figures |
@@ -98,8 +99,9 @@ LRAA's code, not a reimplementation):
   cap) are stripped first. The TSS end is then the alignment's 5' end, the PolyA end its
   3' end.
 - **When an end counts.** Only with no residual soft clip at that end
-  (`max_soft_clip_at_TSS` / `max_soft_clip_at_PolyA` = 0: an end with unexplained
-  clipped bases is not trusted as a terminus), and only within 25 nt
+  (`max_soft_clip_at_TSS` / `max_soft_clip_at_PolyA` = 0, LRAA's rule and the script's
+  default, used here: an end with unexplained clipped bases is not trusted as a terminus;
+  the paper allows 2 bases at a PolyA end with `--max_soft_clip_PolyA 2`), and only within 25 nt
   (`int(max_dist_between_alt_*_sites / 2)`) of a site of that kind on the read's strand.
   Sites are more than 50 nt apart, so an end can match at most one site; the nearest is
   taken. One count per end: a read can support one TSS and one PolyA site.
@@ -217,6 +219,17 @@ intron frequencies would fall at the distal site and look like a splicing differ
 
 Output: `test.dexseq.site_pairs.splicing.tsv`.
 
+### 6b. The isoforms behind each switch (`site_events_to_isoforms.py`)
+
+For every event, the gene's isoforms carrying each of its two sites, and the most
+expressed of them; for pairs the reads left `unresolved` or `unspliced_site`, the class
+from those two isoforms' intron chains. Here every pair is decided by its reads, so the
+final classes equal step 6's; the unit tests (`util/sc/site_usage/test_differential_usage_inputs.py`)
+cover the isoform-based classes. The test has no pooled quantification, so it sums the
+per-cluster ones (`--cluster_quant_tar`); with workflow outputs use `--quant final_quant_expr`.
+
+Output: `test.dexseq.site_pairs.splicing.final.tsv` and `test.dexseq.{TSS,PolyA}.events.isoforms.tsv`.
+
 ### 7. Showcase events and read tracks
 
 `select_showcase_events.py` picks, per site kind and splicing group, the high-confidence
@@ -231,7 +244,8 @@ and differ only at a terminus fit the same reads, so the quantification spreads 
 among them whatever their ends (EMP3's upstream-TSS isoform stays the top isoform in T
 cells, where only ~7% of read starts are at its TSS). For each site the isoform drawn is
 the one carrying it, with >= 3 unique FSM reads, that has the most reads in the cluster
-favouring the site; both are written to `events.tsv` (`gained_tx`, `lost_tx`).
+favouring the site; both are written to `events.tsv` (`gained_tx`, `lost_tx`). When no
+event qualifies, `events.tsv` (and the manifest) hold only a header line.
 
 `build_site_event_read_tracks.py` then gathers, for each, what a read-track figure
 draws:

@@ -44,6 +44,28 @@ Also in this version:
   count <bam>.mapped_primary.count is recomputed when the bam's path, size or modification time
   differs from the one it was counted from.
 
+Single-cell differential TSS / PolyA site usage (util/sc/site_usage/; run outputs unchanged):
+
+- docs/single_cell_site_usage.md: how to test a cluster-guided single-cell run's TSS and PolyA
+  sites for differential usage between cell clusters (DEXSeq on pseudo-replicates), from the
+  workflow outputs, and relate each switch to the isoforms that carry its sites.
+- site_events_to_isoforms.py: relates each TSS / PolyA site switch to the LRAA isoforms that
+  carry its two sites (the gene's isoforms at each site, and the most expressed one with its
+  intron chain), and classes the site pairs whose reads cannot decide (unresolved,
+  unspliced_site) from those isoforms' intron chains. Writes
+  <prefix>.site_pairs.splicing.final.tsv and <prefix>.<KIND>.events.isoforms.tsv.
+- Cluster labels may be names as well as numbers (letters, digits, '_', '+', '-'). The cluster
+  file is read the same way by the site-usage scripts (cell_clusters.py): a header line is recognised,
+  and a malformed line, a label that is not allowed, a barcode in two clusters, or a cluster
+  with no per-cluster quant in the tarball stops the run instead of dropping cells silently.
+  Numeric labels keep their numeric order, so results with numeric labels are unchanged.
+- select_showcase_events.py and build_site_event_read_tracks.py write header-only tables when
+  no event qualifies (they stopped with an error when a site kind had no candidate event).
+- util/build_rdna_mask_bed.py: builds the rDNA mask bed LRAA uses for a genome, for the
+  --rdna_mask_bed option of the read-counting scripts.
+- The prefix argument of load_site_usage_results() / load_site_counts() (site_usage_funcs.R)
+  no longer defaults to the PBMC example's "PBMCs" and must be given.
+
 v0.53.0
 
 Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only

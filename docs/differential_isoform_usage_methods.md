@@ -1,5 +1,11 @@
 # Differential Isoform Usage Testing Methods
 
+> This page describes the older chi-square test. For differential TSS / PolyA site usage
+> between cell clusters (DEXSeq on pseudo-replicates, with each switch related to the isoforms
+> that carry its sites), see
+> [single_cell_site_usage.md](single_cell_site_usage.md) and
+> [differential_site_usage_methods.md](differential_site_usage_methods.md).
+
 ## Overview
 
 Differential isoform usage (DIU) analysis identifies genes where the relative proportions of

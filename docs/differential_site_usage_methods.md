@@ -18,14 +18,19 @@ on that apportioning rather than on reads that reach either terminus. Here the e
 the reads' own 5' and 3' ends at LRAA's sites, and isoforms are brought in only afterwards,
 to describe and illustrate each switch.
 
+How to run it, step by step, with the inputs named by their workflow outputs:
+[single_cell_site_usage.md](single_cell_site_usage.md). This page describes
+what each step does and why.
+
 Code: `util/sc/site_usage/`, `util/sc/site_read_support_to_sparse_matrix.py`,
-`util/integrate_TSS_PolyA_sites.py`, and the plotting helpers in
+`util/build_rdna_mask_bed.py`, and the plotting helpers in
 `util/sc/notebook_templates/site_usage_funcs.R`. An execution test with a walk-through on
 seven PBMC genes is in `testing/single_cells/sc_site_usage/` (part of the single-cell
 test suite; needs the sc image for DEXSeq / stageR). The reference application is the
 PBMC Kinnex analysis of the LRAA paper (LRAA-paper repo,
 `PBMCs_kinnex/LRAA_PBMCs_eval/__Site_Usage_Analysis/`: Makefile + notebook
-`sc_site_usage_analysis.Rmd`). Numbers quoted below are from that run.
+`sc_site_usage_analysis.Rmd`). Counts quoted below are from that analysis at the LRAA version
+named with them; they show scale and change from version to version.
 
 ## Attribution
 
@@ -46,8 +51,7 @@ Research* 22:2008, doi:10.1101/gr.133744.111. stageR: Van den Berge et al. 2017,
 ## Pipeline at a glance
 
 ```
- LRAA site beds (cluster-guided + initial run)
-        │  0. integrate_TSS_PolyA_sites.py        one site collection
+ LRAA's final site beds (sc_merged: cluster-guided runs merged with the initial pooled run)
         ▼
  1. prep_site_table.py                 sites -> genes, testable or not
         ▼
@@ -60,8 +64,11 @@ Research* 22:2008, doi:10.1101/gr.133744.111. stageR: Van den Berge et al. 2017,
  4. annotate_site_usage_events.py       switch events + structure, FSM, switch class
         ▼
  5. classify_site_pairs_by_splicing.py  alternative terminal usage vs alt splicing
+            ▼
+ 6. site_events_to_isoforms.py          the isoforms behind each switch; isoform-based
+        │                               class for pairs the reads leave undecided
         ▼
- 6. select_showcase_events.py           showcase events
+ 7. select_showcase_events.py           showcase events
     build_site_event_read_tracks.py     read-track data
         ▼
     notebook (site_usage_funcs.R)       funnel, class tables, figures (presentation only)
@@ -72,12 +79,18 @@ All computation runs in the Makefile (`make`); the notebook only reads results a
 
 ---
 
-## Step 0. One site collection (`util/integrate_TSS_PolyA_sites.py`)
+## Site beds
 
-Not needed for single-cell runs made after the cross-cluster merge took the initial
-catalog as `--pooled_gtf` (see CHANGELOG, Unreleased): their final TSS/PolyA beds
-already contain the initial run's sites, and LRAA-singlecell.wdl no longer runs this
-step. It applies to earlier runs, whose two bed sets are described below.
+The inputs are the final TSS and PolyA beds of the cluster-guided single-cell run
+(`final_TSS_bed`, `final_PolyA_bed`: `<sample>.LRAA.sc_merged.{TSS,PolyA}.bed`). Since
+LRAA v0.45.0 the cross-cluster merge takes the initial pooled run's models as
+`--pooled_gtf`, so these beds already hold the initial run's sites, and they are used as
+LRAA wrote them.
+
+### Older runs only: one site collection (`util/integrate_TSS_PolyA_sites.py`)
+
+Runs made before v0.45.0 report the sites twice, and their two bed sets were merged as
+described here. LRAA-singlecell.wdl no longer runs this step.
 
 The single-cell workflow reports sites twice: from the initial whole-sample run (the
 "basic" catalog) and from the cluster-guided run (per-cluster runs, merged). Every
@@ -97,8 +110,8 @@ columns plus `source` = cluster_guided | basic). PBMC: 24,828 TSS and 57,589 Pol
 
 ## Step 1. Site table (`prep_site_table.py`)
 
-**Inputs:** the two integrated beds; LRAA's final gtf with gene symbols in the transcript
-ids (`SELENOH^t:chr11:+:comp-569:iso-10`); the gene / transcript id map
+**Inputs:** the final (sc_merged) site beds; LRAA's final gtf with gene symbols in the
+transcript ids (`SYMBOL^t:<chrom>:<strand>:comp-<n>:iso-<m>`); the gene / transcript id map
 (`gene_transcript_splicehashcode.withGeneSymbols.tsv`).
 
 **What it does, per site:**
@@ -130,7 +143,9 @@ not, 1,164 of them unnamed_gene), 54,807 testable PolyA sites (2,782 not, 1,483 
 ## Step 2. Per-cell read support (`util/sc/site_read_support_to_sparse_matrix.py`, then `site_counts_from_lraa_support.py`)
 
 **Inputs:** the aligned reads (BAM with `CB` cell-barcode tags and minimap2 `ts` tags),
-the integrated site beds, the cell clusters; `--HiFi` for HiFi data (the PBMC run).
+the final site beds, the cell clusters; `--HiFi` for HiFi data (the PBMC run). The cell
+cluster file is barcode, tab, cluster label; labels may be numbers or names (letters,
+digits, `_`, `+`, `-`), and a malformed line stops the run (`util/sc/site_usage/cell_clusters.py`).
 
 Counts, per cell, the reads whose 5' end supports each TSS site and whose 3' end supports
 each PolyA site, **with LRAA's own rules for site support** (by calling LRAA's code, not
@@ -145,28 +160,30 @@ a reimplementation):
    corroborate it, as LRAA does. The check reads the genome (`--genome`); without it every
    read keeps its aligned strand, which is fine for oriented reads (the PBMC Kinnex reads
    are all `ts:A:+`) but not for unstranded cDNA. Reads overlapping LRAA's rDNA mask
-   (`--rdna_mask_bed`, the bed LRAA builds for the genome) are discarded, as LRAA discards
-   them.
+   (`--rdna_mask_bed`, the bed LRAA builds for the genome; `util/build_rdna_mask_bed.py`
+   builds it with LRAA's code and settings) are discarded, as LRAA discards them.
 3. **Where its ends are:** as LRAA places them (`Pretty_alignment`): a soft-clipped polyA
    tail at the 3' end (>= 7 bases, mostly A) and untemplated G's at the 5' end (up to 3,
    or a run of >= 3 next to the alignment: reverse transcriptase's mark of the cap) are
    stripped first. The TSS end is the alignment's 5' end, the PolyA end its 3' end.
-4. **When an end counts:** only with **no residual soft clip** at that end
-   (`max_soft_clip_at_TSS` / `max_soft_clip_at_PolyA` = 0) and **within 25 nt**
+4. **When an end counts:** with **no residual soft clip** at a TSS end
+   (`max_soft_clip_at_TSS` = 0, LRAA's rule) and **at most 2 residual soft-clipped bases at
+   a PolyA end** (`--max_soft_clip_PolyA 2`, the paper's setting; the script's default is
+   LRAA's own 0), and **within 25 nt**
    (`int(max_dist_between_alt_*_sites / 2)`) of a site of that kind on the read's strand
    (sites are > 50 nt apart, so at most one matches; the nearest is taken). One count per
    end: a read can support one TSS site and one PolyA site.
 5. **Counts are reads**, not LRAA's coverage-normalization weights (`--weighted` sums those
    instead).
 
-PBMC: 84.7M reads seen, 79.9M used (3.1M supplementary, 1.0M below 97% identity, 0.5M in the
-rDNA mask, a few with long introns). TSS: 26.9M ends at a site, 10.1M rejected for soft
-clip, 42.9M at no site. PolyA: 18.0M at a site, 31.8M rejected for soft clip, 30.1M at no
-site. Ends at no site
-are mostly 5'-truncated reads (TSS) and internally primed ends LRAA deliberately has no
-site for (PolyA). (Most of the PolyA soft-clip rejections are reads keeping a 1-2 base
-non-genomic 3' clip after tail stripping; allowing it was tested on chr19 and not adopted:
-more false than true sites gained, and unique-FSM counts shift.)
+Why 2 at the PolyA end: after the polyA tail is stripped, many reads keep a 1-2 base
+non-genomic stub (C, T or G) at the 3' end (about 37% of the PBMC reads). LRAA's own rule
+rejects those ends, so with 0 most PolyA ends would not be counted (PBMC: 18.0M PolyA ends
+counted at a site with 0, 29.4M with 2). The allowance applies to counting only: the sites
+are LRAA's, defined by LRAA's own rule, and never from these ends. (Using the same allowance
+to define sites in LRAA was tested on chr19 and not adopted: more false than true sites
+gained.) Ends at no site are mostly 5'-truncated reads (TSS) and internally primed ends
+LRAA deliberately has no site for (PolyA).
 
 `site_counts_from_lraa_support.py` then keeps the clustered cells, orders sites as in the
 site table (sites without reads are zero rows) and writes the step-3 inputs.
@@ -321,6 +338,8 @@ end (PolyA) lies within 25 nt of it, with their aligned spans and introns (CIGAR
 The reads are the ones step 2 counts: LRAA's read filters, ends, strand and soft-clip
 rule (`--HiFi`, `--genome`, `--rdna_mask_bed` as in step 2).
 
+Pairs are classed once per orientation in which they occur among the events.
+
 Of the two sites the **inner** one is nearer the gene body (downstream TSS; proximal
 PolyA); reads from the **outer** site pass the inner site's position on their way into the
 gene, so they show whether the two sites share a terminal exon. Two tests on the outer
@@ -419,9 +438,42 @@ different terminal exon.
 behind it: reads, spliced fractions, inner adjacent intron, outer share carrying it, outer
 share spliced between sites, splicing divergence and its intron).
 
-## Step 6. Showcase events and read tracks
+## Step 6. The isoforms behind each switch (`site_events_to_isoforms.py`)
 
-**6a. Selection (`select_showcase_events.py`; the notebook reads its showcases from its
+Each site is carried by LRAA isoforms (the site table's `transcript_ids`). This step names,
+for every event, the isoforms that describe its two sites, and completes the splicing class
+where the reads could not decide it.
+
+**The isoform at a site:** of the isoforms carrying the site, the gene's own (those whose
+gtf transcript id carries the gene's symbol; every carrier if none does, since a site can
+also be carried by a neighbouring gene's model in the same LRAA component), the most
+expressed: most reads in the run's pooled final quantification (`--quant`, the workflow's
+`final_quant_expr`; or the per-cluster quantifications summed, `--cluster_quant_tar`).
+
+**Undecided pairs** (`unresolved`, `unspliced_site`): the two sites' isoforms' intron
+chains are compared:
+
+- the same chain, or both single-exon: **alt_terminal_usage**;
+- the chains agree except next to the varying end (compared from the constant end: the
+  first introns of the shorter chain less one, from the 3' end for TSS and from the 5'
+  end for PolyA), or one model is single-exon: **alt_splicing:terminal_exon**;
+- otherwise: **alt_splicing:internal**.
+
+When no isoform at one of the sites is quantified, or one isoform carries both sites, the
+read-based class stays. Pairs the reads decided keep their class: reads are the primary
+evidence, and isoforms are consulted only where reads are silent.
+
+**Outputs:** `<prefix>.dexseq.site_pairs.splicing.final.tsv` (the step-5 table with the
+final `splicing_class`, `reads_class`, `class_source` = reads | isoforms, and the two
+isoforms compared) and, per kind, `<prefix>.dexseq.<KIND>.events.isoforms.tsv`: every
+event with its pair's final class (a pair is matched in either orientation), the gene's
+isoforms carrying each site (`gained_transcript_ids`, `lost_transcript_ids`) and the
+isoform at each site with its intron chain (`gained_isoform`, `lost_isoform`,
+`*_isoform_introns`). The paper's class counts and Supplementary Table 1 come from these.
+
+## Step 7. Showcase events and read tracks
+
+**7a. Selection (`select_showcase_events.py`; the notebook reads its showcases from its
 output)**: high-confidence events; both clusters >= 200 cells (`--min_cluster_cells`)
 with >= 50 gene read ends each (`--min_gene_reads`); split by site kind and splicing
 group (alternative terminal usage; alternative splicing = terminal exon or internal);
@@ -441,13 +493,13 @@ Output: `events.tsv` (tag, e.g. `SELENOH.TSS.terminal_usage`; gene; kind; sites;
 clusters; `gained_tx` / `lost_tx`; the sites' shares in their clusters,
 `gained_usage_B` / `lost_usage_A`).
 
-**6b. Read-track data (`build_site_event_read_tracks.py`)**, per event:
+**7b. Read-track data (`build_site_event_read_tracks.py`)**, per event:
 
 1. the isoform drawn for each site: given by `events.tsv` (`gained_tx` / `lost_tx`, chosen
-   in 6a); otherwise, of those carrying it with >= 3 unique FSM reads (`--min_uniq_FSM`;
+   in 7a); otherwise, of those carrying it with >= 3 unique FSM reads (`--min_uniq_FSM`;
    all of them if none has that many), the one with the most reads assigned in the cluster
-   favouring the site -- cluster B for the gained site, cluster A for the lost one
-   (SELENOH: iso-10 / iso-17). Ranking by unique FSM reads alone picked short fragment models (CRTAM,
+   favouring the site -- cluster B for the gained site, cluster A for the lost one.
+   Ranking by unique FSM reads alone picked short fragment models (CRTAM,
    FGR): full-length reads are shared among near-identical full-length models, so few of
    them are unique to any one. The manifest gives each isoform's reads in the two
    clusters and the gained isoform's share of the pair there (`gained_pair_frac_A/B`):
@@ -472,7 +524,7 @@ The tracking file is read once for all events. Outputs: `manifest.tsv` and per e
 `<tag>.reads.tsv`, `<tag>.ends.tsv`, `<tag>.totals.tsv`.
 `extract_isoform_read_tracks.py` does the same for chosen isoforms and clusters of one gene.
 
-**6c. Figures (`site_usage_funcs.R`)**, two per showcase event:
+**7c. Figures (`site_usage_funcs.R`)**, two per showcase event:
 
 - the site-usage figure (`plot_site_event`): per-cell site-usage UMAPs (smoothed over the
   cells' SNN neighbourhood), each site's share across clusters, each site's read ends per
@@ -506,7 +558,7 @@ reads switch between the cell types (sampled reads).
 
 ```
 # LRAA-paper: PBMCs_kinnex/LRAA_PBMCs_eval/__Site_Usage_Analysis/
-make            # steps 0-6 (inputs named at the top of the Makefile)
+make            # steps 1-7 (inputs named at the top of the Makefile)
 make report     # also knit sc_site_usage_analysis.Rmd
 
 # LRAA: the execution test on seven genes (~3-5 min)
@@ -521,10 +573,11 @@ read tracks ~3 min; knitting ~5 min.
 
 | step | option | default | meaning |
 |---|---|---|---|
-| 0 | `--TSS_window` / `--PolyA_window` | 50 (LRAA config) | a basic site within this of a cluster-guided site is dropped |
 | 1 | `--merge_dist_TSS` / `--merge_dist_PolyA` | 0 | extra merging of sites (off) |
 | 1 | `--window_TSS` / `--window_PolyA` | 25 / 25 (Makefile) | read window for step 5 |
 | 2 | `--HiFi` | off | 97% identity floor |
+| 2, 5 | `--max_soft_clip_PolyA` / `--max_soft_clip_TSS` | 0 / 0 (paper: 2 / 0) | residual soft clip allowed at a counted read end |
+| 2, 5 | `--genome` / `--rdna_mask_bed` | none | strand check from splice motifs / LRAA's rDNA mask (`util/build_rdna_mask_bed.py`) |
 | 2 | `--weighted` | off | sum XW weights instead of reads |
 | 3 | `--pseudoreps` | 3 | pseudo-replicates per cluster |
 | 3 | `--n_seeds` / `--min_stable_seeds` | 5 / 4 | stability |
@@ -533,7 +586,8 @@ read tracks ~3 min; knitting ~5 min.
 | 3 | `--fdr` | 0.05 | gene q, stageR, pairwise padj |
 | 4 | `--min_delta` / `--min_gene_reads` / `--min_FSM` | 0.2 / 20 / 5 | event, high confidence |
 | 5 | `--min_spliced` / `--min_spanning` / `--min_adjacent_share` / `--min_divergence` / `--max_reads_per_site` | 10 / 10 / 0.5 / 0.25 / 3000 | splicing classes |
-| 6 | `--min_cluster_cells` / `--min_gene_reads` / `--n_terminal_usage` / `--n_alt_splicing` / `--max_reads` | 200 / 50 / 6 / 15 / 30 | showcase selection, reads drawn |
+| 6 | `--quant` or `--cluster_quant_tar` | | isoform expression for the isoform at each site |
+| 7 | `--min_cluster_cells` / `--min_gene_reads` / `--n_terminal_usage` / `--n_alt_splicing` / `--max_reads` | 200 / 50 / 6 / 15 / 30 | showcase selection, reads drawn |
 
 LRAA's site parameters (`max_dist_between_alt_*_sites` 50, `min_alignments_define_*_site`
 5, `max_soft_clip_at_*` 0) were evaluated on chr22 / chr19 for human (narrower PolyA
@@ -549,7 +603,8 @@ defaults for now.
   (vetoed peaks are 6-16% atlas-supported and ~5% PAS-bearing); a few real sites next to
   genomic A-runs (e.g. TXNIP's main site) are lost with them. Not rescued on a PAS alone,
   by choice (precision over sensitivity).
-- **PolyA support excludes ~40% of reads** (1-2 base non-genomic 3' clips; see step 2).
+- **PolyA ends with a longer non-genomic 3' clip** (> 2 bases after tail stripping) are
+  not counted (see step 2).
 - **Component-wide site pruning in LRAA:** `min_{TSS,PolyA}_iso_fraction` is computed over a
   splice-graph component, which can span neighbouring genes, so a gene next to a highly
   expressed neighbour can lose its main site (e.g. DDAH2's TSS next to CLIC1). Narrow (about
