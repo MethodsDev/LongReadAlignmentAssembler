@@ -1,4 +1,30 @@
-devel (next release)
+v0.54.0
+
+Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only
+runs are unchanged.
+
+- Novel isoforms need full-splice-match reads. A spliced isoform whose intron chain matches no
+  reference chain (in de novo runs, every spliced isoform) is reported only when at least
+  min_FSM_reads_novel_isoform (2) reads match its intron chain exactly. Reference chains, the
+  min_FSM_reads_retain_isoform exemption and single-exon isoforms are unaffected.
+- Junction-quality pruning of minor introns. A read is clean at a junction when its alignment has
+  no mismatch, insertion or deletion within junction_clean_window (5) reference bases of either
+  splice site. An intron with fewer than junction_clean_min_reads (2) clean reads is removed from
+  the splice graph when its read support is below junction_clean_max_locus_ratio (0.05) of the
+  highest among the introns overlapping it on the same strand. Introns of the input GTF are never
+  removed. The clean-read criterion follows ESPRESSO (Gao et al. 2023, Sci Adv,
+  doi:10.1126/sciadv.abq5072), implemented independently in pylib/JunctionQuality.py.
+- --pasa_mode sets min_FSM_reads_novel_isoform to 0 (a chained model need not have a read
+  spanning its whole chain); --preassembled_input sets min_FSM_reads_novel_isoform and
+  junction_clean_min_reads to 1. With both flags, --pasa_mode's 0 applies.
+- All are LRAA config keys (set with --config_update, or config_update_json /
+  init_/cluster_config_update_json in the workflows). Previous behaviour:
+  {"min_FSM_reads_novel_isoform": 0, "junction_clean_min_reads": 0}.
+- In cluster-guided single-cell runs both apply in the pooled discovery run and in each
+  cluster's discovery run, to that run's reads. In a cluster run the introns of the pooled guide
+  GTF are exempt from junction pruning, and the merge takes the pooled models in as before.
+
+Also in this version:
 
 - Cluster-guided single-cell mode runs per-cluster isoform discovery only for clusters with at
   least min_cells_for_cluster_discovery (50) cells (LRAA-singlecell.wdl and

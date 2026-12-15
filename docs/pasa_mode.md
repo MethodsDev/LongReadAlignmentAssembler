@@ -35,7 +35,9 @@ alignment error.
 
 When the inputs are preassembled transcripts (Trinity or StringTie assemblies, for
 example), each alignment already summarizes many reads, and one is evidence enough.
-`--preassembled_input` sets both minimums to 1. It works with or without
+`--preassembled_input` sets both minimums to 1, and with them the full-splice-match
+reads a novel isoform needs (`min_FSM_reads_novel_isoform`) and the clean reads at a junction
+(`junction_clean_min_reads`). It works with or without
 `--pasa_mode`. An explicit `--min_reads_novel` or `--config_update` still wins.
 
 **Do not use `--preassembled_input` for long-read RNA-seq.**

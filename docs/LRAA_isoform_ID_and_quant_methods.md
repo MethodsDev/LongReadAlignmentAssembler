@@ -161,6 +161,15 @@ to eight genes — rising to 33% and 37% among those where the rule fires, so a 
 transcript's junction may be judged against a neighbouring gene's dominant junction.
 In isoform discovery, both rules spare a junction with at least `min_reads_retain_alt_intron` (5)
 reads that amount to at least `min_frac_retain_alt_intron` (0.05%) of the dominant junction's.
+Before those rules, isoform discovery also judges each junction by how cleanly its reads align
+across it, following the perfectly-aligned-read criterion of ESPRESSO (Gao et al. 2023, Sci Adv,
+doi:10.1126/sciadv.abq5072; LRAA's own implementation, `pylib/JunctionQuality.py`). A read is
+clean at a junction when its alignment has no mismatch, insertion or deletion within
+`junction_clean_window` (5) reference bases of either splice site. An intron with fewer than
+`junction_clean_min_reads` (2) clean reads is removed when it is minor at its locus: its read
+support is below `junction_clean_max_locus_ratio` (5%) of the highest support among the introns
+overlapping it on the same strand, itself included. Introns of the input GTF are exempt.
+`junction_clean_min_reads` 0 turns this off.
 Short terminal exon segments (≤13 bp in HiFi mode, ≤20 bp
 for ONT)
 not anchored by TSS or PolyA nodes are removed. Unspliced intervals bridging annotated introns
@@ -256,6 +265,12 @@ A low-fraction isoform is kept when reads attest to its whole structure: at leas
 `min_FSM_frac_retain_isoform` (0.05%) of the gene's reads, and its chain is not a contiguous part
 of another remaining isoform's chain, since truncated reads match such a fragment exactly. Only
 the last isoform carrying a given intron chain is kept this way.
+
+A novel spliced isoform must have at least `min_FSM_reads_novel_isoform` (2) reads that match its
+intron chain exactly; reads that are only compatible with it do not count. An isoform is novel
+when its intron chain matches no reference chain, so in de novo runs every spliced isoform is
+subject to this. Reference chains and single-exon isoforms are not, and `--pasa_mode` turns it
+off, since a chained model need not have any read spanning its whole chain.
 
 Single-exon transcripts are subject to a minimum expression threshold of 1 TPM to mitigate
 false positives from transcriptional noise. Because a monoexonic model has no intron chain to
