@@ -124,6 +124,11 @@ def main():
             logger.warning("%s: the same isoform carries both sites; skipped", e["tag"])
     events = [e for e in events if e["gained_tx"] != e["lost_tx"]]
     want = {e[k] for e in events for k in ("gained_tx", "lost_tx")}
+    if not events:
+        logger.warning("no events to draw: writing an empty manifest")
+        with open(os.path.join(args.outdir, "manifest.tsv"), "wt") as ofh:
+            print("tag", file=ofh)
+        return
 
     exons, gtf_id = parse_gtf(args.gtf, want)
 

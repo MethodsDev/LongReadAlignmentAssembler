@@ -45,6 +45,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from build_site_event_read_tracks import parse_FSM  # noqa: E402
 import cell_clusters  # noqa: E402
 
+FIELDS = ["tag", "gene_symbol", "kind", "gained_site", "lost_site", "cluster_A", "cluster_B", "abs_delta",
+          "splicing_class", "gained_tx", "lost_tx", "gained_usage_B", "lost_usage_A"]
+
 GROUPS = {"terminal_usage": lambda c: c == "alt_terminal_usage",
           "alt_splicing": lambda c: str(c).startswith("alt_splicing")}
 
@@ -107,11 +110,14 @@ def main():
         ev = pd.read_csv(f"{args.dexseq_prefix}.{kind}.events.tsv", sep="\t", keep_default_na=False)
         ev = ev.merge(split[split.kind == kind][["gene_key", "gained_site", "lost_site", "splicing_class"]],
                       on=["gene_key", "gained_site", "lost_site"], how="left")
-        ev = ev[ev.high_confidence.astype(str) == "True"]
-        ev = ev[(ev.cluster_A.map(sizes) >= args.min_cluster_cells) & (ev.cluster_B.map(sizes) >= args.min_cluster_cells)]
-        ev = ev[(ev.gene_reads_A >= args.min_gene_reads) & (ev.gene_reads_B >= args.min_gene_reads)]
+        # boolean masks throughout: on an empty frame, an object-dtype mask would select columns instead
+        ev = ev[(ev.high_confidence.astype(str) == "True").astype(bool)]
+        ev = ev[(ev.cluster_A.map(sizes) >= args.min_cluster_cells).astype(bool)
+                & (ev.cluster_B.map(sizes) >= args.min_cluster_cells).astype(bool)]
+        ev = ev[((ev.gene_reads_A >= args.min_gene_reads) & (ev.gene_reads_B >= args.min_gene_reads)).astype(bool)]
+        cell_clusters.check_quant_clusters(by_cluster, set(ev.cluster_A) | set(ev.cluster_B))
         for tag, in_group in GROUPS.items():
-            g = ev[ev.splicing_class.map(in_group)].copy()
+            g = ev[ev.splicing_class.map(in_group).astype(bool)].copy()
             g["reciprocal"] = g.switch_class == "reciprocal"
             g = g.sort_values(["gene_key", "cluster_A", "cluster_B"], kind="mergesort")
             g = g.sort_values(["reciprocal", "abs_delta"], ascending=False, kind="mergesort")
@@ -147,7 +153,8 @@ def main():
                   f"{min(n, len(best))} showcased", file=sys.stderr)
 
     with open(args.output, "wt") as ofh:
-        w = csv.DictWriter(ofh, fieldnames=list(rows[0].keys()), delimiter="\t", lineterminator="\n")
+        # header only when no event qualifies (e.g. no high-confidence event in clusters this size)
+        w = csv.DictWriter(ofh, fieldnames=FIELDS, delimiter="\t", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
 
