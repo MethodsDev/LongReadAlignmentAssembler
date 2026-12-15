@@ -14,6 +14,7 @@ from GenomeFeature import *
 from Pretty_alignment_manager import Pretty_alignment_manager
 import LRAA_Globals
 import Util_funcs
+import JunctionQuality
 import statistics
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,10 @@ class Splice_graph:
 
         self._intron_objs = dict()  # "lend:rend" => intron_obj
         self._itree_introns = None  # itree.IntervalTree()
+
+        # (lend, rend) -> reads clean at that junction (JunctionQuality.py); None when
+        # junction-quality pruning is off or not applicable (quant mode, no reads)
+        self._intron_clean_read_counts = None
 
         # Read-derived junctions declined by the splice-motif check, kept as distinct
         # coordinate pairs so a locus rendered unrepresentable can be diagnosed.
@@ -365,6 +370,27 @@ class Splice_graph:
                     restrict_splice_type,
                     SE_read_encapsulation_mask,
                 )
+
+        # Junction quality: reads clean at each junction, for _prune_unclean_introns.
+        # Discovery only; a quant-only graph keeps the introns of its models.
+        self._intron_clean_read_counts = None
+        read_bams = [b for b in bam_files if b is not None]
+        if (
+            not quant_mode
+            and read_bams
+            and LRAA_Globals.config["junction_clean_min_reads"] > 0
+        ):
+            self._intron_clean_read_counts = (
+                JunctionQuality.count_clean_reads_per_intron(
+                    read_bams,
+                    contig_acc,
+                    contig_strand,
+                    self._contig_seq_str,
+                    LRAA_Globals.config["junction_clean_window"],
+                    region_lend=self._region_lend,
+                    region_rend=self._region_rend,
+                )
+            )
 
         # Intronic background subtraction -- SE graph only, before segmentation.
         # Runs BEFORE _integrate_input_transcript_structures so the annotation's own
@@ -2384,8 +2410,58 @@ class Splice_graph:
     def _prune_likely_false_introns(self):
 
         self._prune_introns_too_long()
+        self._prune_unclean_introns()
         self._prune_spurious_introns_shared_boundary("left")
         self._prune_spurious_introns_shared_boundary("right")
+
+    def _prune_unclean_introns(self):
+        """Remove minor introns that too few reads align cleanly across.
+
+        An intron is removed when fewer than junction_clean_min_reads of its reads are clean at
+        the junction (JunctionQuality.py) and its read support is below
+        junction_clean_max_locus_ratio of the highest among the introns overlapping it (0: no
+        locus condition). Input-GTF introns are kept. Runs before the low-frequency intron
+        rules, so an intron removed here cannot be kept by min_reads_retain_alt_intron.
+        """
+        clean_counts = self._intron_clean_read_counts
+        min_clean = LRAA_Globals.config["junction_clean_min_reads"]
+        if clean_counts is None or min_clean <= 0:
+            return
+
+        max_locus_ratio = LRAA_Globals.config["junction_clean_max_locus_ratio"]
+        locus_ratios = (
+            JunctionQuality.locus_support_ratios(
+                [
+                    (*intron.get_coords(), intron.get_read_support())
+                    for intron in self._intron_objs.values()
+                ]
+            )
+            if max_locus_ratio > 0
+            else None
+        )
+
+        unclean = list()
+        for intron in self._intron_objs.values():
+            if intron.has_read_type("ref_transcript"):
+                continue
+            coords = tuple(intron.get_coords())
+            if clean_counts.get(coords, 0) >= min_clean:
+                continue
+            if locus_ratios is not None and locus_ratios[coords] >= max_locus_ratio:
+                continue
+            unclean.append(intron)
+
+        logger.info(
+            "[{}{}] junction quality: removing {} of {} introns with < {} clean reads".format(
+                self._contig_acc,
+                self._contig_strand,
+                len(unclean),
+                len(self._intron_objs),
+                min_clean,
+            )
+        )
+        if unclean:
+            self.purge_introns_from_splice_graph(unclean)
 
     def _prune_introns_too_long(self):
 

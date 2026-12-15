@@ -73,17 +73,21 @@ PASA_MODE_CONFIG = {
     "restrict_asm_to_collapse": False,  # chain overlapping compatible reads...
     "chain_requires_shared_intron": True,  # ...but only spliced reads sharing an intron
     "snap_terminal_overhang_fuzz": 20,  # PASA's terminal fuzz (fuzzlength)
+    # a chained model need not have any read spanning its whole intron chain
+    "min_FSM_reads_novel_isoform": 0,
 }
 
 # --preassembled_input: the alignments are already assembled transcripts (Trinity,
 # StringTie, ...), not long reads. One such transcript is evidence enough for an
-# intron or an isoform, so the two read minimums drop from 2 to 1. Long-read RNA-seq
+# intron or an isoform, so the read minimums drop from 2 to 1. Long-read RNA-seq
 # keeps the defaults. Applied like PASA_MODE_CONFIG; an explicit --min_reads_novel
 # or --config_update still wins.
 PREASSEMBLED_INPUT_CONFIG = {
     "min_intron_support": 1,
     "min_reads_novel_isoform": 1,
     "min_unique_reads_novel_isoform": 1,
+    "min_FSM_reads_novel_isoform": 1,
+    "junction_clean_min_reads": 1,
 }
 
 config = {
@@ -937,6 +941,25 @@ config = {
     # True: those reads must share one intron chain, as the FSM reads of an isoform do,
     # so a junction seen in many differently spliced reads does not qualify on their sum.
     "retain_alt_intron_requires_shared_chain": False,
+    # A novel spliced isoform (its intron chain matches no reference chain; in de novo
+    # runs every spliced isoform) needs at least this many reads whose intron chain is
+    # exactly its own (full splice match) to be reported. Applied in the isoform-fraction
+    # filter, after the reference and min_FSM_reads_retain_isoform exemptions.
+    # Single-exon isoforms are not affected. 0 disables.
+    "min_FSM_reads_novel_isoform": 2,
+    # Junction quality (isoform discovery only). A read is clean at a junction when its
+    # alignment has no mismatched, inserted or deleted base within junction_clean_window
+    # reference nt of either splice site (JunctionQuality.py; the idea of ESPRESSO's
+    # perfectly aligned reads, Gao et al. 2023 Sci Adv, doi:10.1126/sciadv.abq5072).
+    # An intron with fewer than junction_clean_min_reads clean reads is removed from the
+    # splice graph when it is minor at its locus: its read support is below
+    # junction_clean_max_locus_ratio of the highest support among the introns overlapping
+    # it on the same strand (itself included; 0 tests every intron). Introns of the input
+    # GTF (reference annotation, or the guide of a cluster run) are never removed.
+    # junction_clean_min_reads 0 disables.
+    "junction_clean_min_reads": 2,
+    "junction_clean_window": 5,
+    "junction_clean_max_locus_ratio": 0.05,
     # A model that only overlaps a longer one, and has an intron the longer one lacks,
     # cannot be its degradation product. True spares it from that prune.
     "degradation_prune_requires_shared_introns": True,

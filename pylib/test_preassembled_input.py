@@ -28,7 +28,13 @@ def _load_lraa():
 
 
 LRAA = _load_lraa()
-KEYS = ("min_intron_support", "min_reads_novel_isoform", "min_unique_reads_novel_isoform")
+KEYS = (
+    "min_intron_support",
+    "min_reads_novel_isoform",
+    "min_unique_reads_novel_isoform",
+    "min_FSM_reads_novel_isoform",
+    "junction_clean_min_reads",
+)
 
 
 def _config(min_reads_novel=2):
@@ -72,9 +78,13 @@ def test_chunk_workers_receive_resolved_values():
     config = _config()
     args = _args({"preassembled_input", "pasa_mode"}, preassembled_input=True,
                  pasa_mode=True)
-    LRAA._apply_pasa_mode_config_overrides(config, args)
+    # main() order: --pasa_mode's preset last, so its FSM floor (0) wins
     LRAA._apply_preassembled_input_config_overrides(config, args)
+    LRAA._apply_pasa_mode_config_overrides(config, args)
     forwarded = LRAA._collect_explicit_config_overrides(args, None, config)
     assert forwarded["preassembled_input"] is True and forwarded["pasa_mode"] is True
-    assert all(forwarded[k] == 1 for k in KEYS)
+    assert all(
+        forwarded[k] == 1 for k in KEYS if k not in LRAA_Globals.PASA_MODE_CONFIG
+    )
     assert all(forwarded[k] == v for k, v in LRAA_Globals.PASA_MODE_CONFIG.items())
+    assert forwarded["min_FSM_reads_novel_isoform"] == 0

@@ -804,6 +804,7 @@ def filter_isoforms_by_min_isoform_fraction(
     min_unique_reads_novel_isoform = LRAA_Globals.config[
         "min_unique_reads_novel_isoform"
     ]
+    min_FSM_reads_novel_isoform = LRAA_Globals.config["min_FSM_reads_novel_isoform"]
     _recording = _FILTER_DECISION_LOG is not None
     # The compatible-map inversion is needed on every path now: the novel-isoform
     # floor and frac_gene_unique_reads both read the unique counts, so there is no
@@ -999,6 +1000,7 @@ def filter_isoforms_by_min_isoform_fraction(
                     if (
                         min_FSM_reads_retain_isoform > 0
                         or min_FSM_reads_gate > 0
+                        or min_FSM_reads_novel_isoform > 0
                         or recording
                     )
                     else 0
@@ -1101,6 +1103,17 @@ def filter_isoforms_by_min_isoform_fraction(
                 ):
                     verdict = "filtered_novel_too_few_unique_reads"
 
+                # a novel spliced model needs reads that carry its whole intron chain,
+                # not only reads compatible with it
+                elif (
+                    not isoforms_were_filtered
+                    and min_FSM_reads_novel_isoform > 0
+                    and transcript_pattern
+                    and transcript.has_novel_splice_pattern() is True
+                    and num_FSM_reads < min_FSM_reads_novel_isoform
+                ):
+                    verdict = "filtered_novel_too_few_FSM_reads"
+
                 else:
                     transcripts_retained.append(transcript)
                     verdict = "retained"
@@ -1123,6 +1136,12 @@ def filter_isoforms_by_min_isoform_fraction(
                         logger.debug(
                             "Filtering out transcript_id {} as novel isoform with too few unique reads: {}".format(
                                 transcript_id, transcript_unique_read_count
+                            )
+                        )
+                    elif verdict == "filtered_novel_too_few_FSM_reads":
+                        logger.debug(
+                            "Filtering out transcript_id {} as novel isoform with too few FSM reads: {}".format(
+                                transcript_id, num_FSM_reads
                             )
                         )
 

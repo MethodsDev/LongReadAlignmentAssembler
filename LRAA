@@ -2391,8 +2391,10 @@ def main():
     # low-memory behavior is always on (externalized read-name store; spans always tracked)
 
     _apply_hifi_config_overrides(LRAA_Globals.config, args)
-    _apply_pasa_mode_config_overrides(LRAA_Globals.config, args)
+    # --pasa_mode after --preassembled_input: both set min_FSM_reads_novel_isoform,
+    # and a chained model need not have any input alignment spanning its whole chain.
     _apply_preassembled_input_config_overrides(LRAA_Globals.config, args)
+    _apply_pasa_mode_config_overrides(LRAA_Globals.config, args)
 
     # --no_infer_TSS / --no_infer_PolyA apply in BOTH modes.  They used to be read
     # only inside the HiFi preset, which was harmless while the library defaults
@@ -2994,7 +2996,8 @@ def _safe_token(token):
 # version is part of the signature, so entries built by different versions get
 # different cache paths and cannot be confused for one another.
 # Bumped to 12: require_canonical_splice_motif joined the signature.
-SPLICE_GRAPH_CACHE_VERSION = 12
+# Bumped to 13: junction-quality pruning (junction_clean_* keys).
+SPLICE_GRAPH_CACHE_VERSION = 13
 _REGISTERED_SPLICE_GRAPH_CACHE_DIRS = set()
 _SPLICE_GRAPH_CONFIG_KEYS = [
     # Ingestion rather than construction: this decides which alignments reach the
@@ -3069,6 +3072,10 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     "min_reads_retain_alt_intron",
     "min_frac_retain_alt_intron",
     "retain_alt_intron_requires_shared_chain",
+    # Junction-quality pruning removes introns (Splice_graph._prune_unclean_introns).
+    "junction_clean_min_reads",
+    "junction_clean_window",
+    "junction_clean_max_locus_ratio",
 ]
 
 
