@@ -95,7 +95,7 @@ def main():
     parser.add_argument("--sites", required=True, help="site table from prep_site_table.py")
     parser.add_argument("--gene_spans", required=True, help="gene spans from prep_site_table.py")
     parser.add_argument("--bam", required=True, help="aligned reads with CB cell-barcode tags (indexed)")
-    parser.add_argument("--cell_clusters", required=True, help="as given to count_site_read_ends.py")
+    parser.add_argument("--cell_clusters", required=True, help="cell_barcode <tab> cluster, as given to site_read_support_to_sparse_matrix.py")
     parser.add_argument("--max_reads_per_site", type=int, default=3000)
     parser.add_argument("--min_spliced", type=int, default=10)
     parser.add_argument("--min_spanning", type=int, default=10)

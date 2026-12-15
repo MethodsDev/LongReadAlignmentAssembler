@@ -54,8 +54,11 @@ suppressPackageStartupMessages({
 })
 
 parser <- ArgumentParser()
-parser$add_argument("--counts_prefix", required=TRUE, help="output prefix given to count_site_read_ends.py")
-parser$add_argument("--sites", required=TRUE, help="site table from prep_site_table.py")
+parser$add_argument("--counts_prefix", required=TRUE,
+                    help=paste("prefix of <prefix>.site_counts.mtx.gz, .sites.tsv.gz, .barcodes.tsv.gz: the --output_prefix",
+                               "of site_counts_from_lraa_support.py (sites) or feature_counts_from_sparse_matrix.py (SplicePattern)"))
+parser$add_argument("--sites", required=TRUE,
+                    help="feature table: prep_site_table.py's site table, or feature_counts_from_sparse_matrix.py's <prefix>.features.tsv")
 parser$add_argument("--kind", required=TRUE,
                     help="feature kind to test (the feature table's kind column): TSS, PolyA, or e.g. SplicePattern, IsoformTermini")
 parser$add_argument("--pseudoreps", type="integer", default=3, help="pseudo-replicates per cluster")

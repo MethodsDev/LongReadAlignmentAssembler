@@ -1,6 +1,6 @@
 # Helpers for the site-first TSS / PolyA usage notebooks (util/sc/site_usage/).
 #
-# Reads the outputs of prep_site_table.py, count_site_read_ends.py, site_usage_dexseq.R,
+# Reads the outputs of prep_site_table.py, site_counts_from_lraa_support.py, site_usage_dexseq.R,
 # annotate_site_usage_events.py and classify_site_pairs_by_splicing.py, and draws site-usage figures in the same style as
 # the isoform-level DTU figures: it reuses draw_isoform_share_series and
 # draw_isoform_expression_series from iso_plot_funcs.R (source that first), with the
@@ -58,7 +58,8 @@ SPLICING_CLASSES = c("alt_terminal_usage" = "alternative terminal usage",
 
 
 # All tables of one analysis directory, by site kind.
-load_site_usage_results = function(prefix = "PBMCs", dexseq_prefix = paste0(prefix, ".dexseq")) {
+# prefix: the analysis' file prefix (<prefix>.sites.tsv, <prefix>.dexseq.<KIND>.*), e.g. the Makefile's PREFIX.
+load_site_usage_results = function(prefix, dexseq_prefix = paste0(prefix, ".dexseq")) {
 
     read = function(f) read_tsv(f, show_col_types = FALSE, progress = FALSE, guess_max = 1e5)
 
@@ -93,8 +94,8 @@ load_site_usage_results = function(prefix = "PBMCs", dexseq_prefix = paste0(pref
 }
 
 
-# sites x cells read-end counts, as written by count_site_read_ends.py
-load_site_counts = function(prefix = "PBMCs") {
+# sites x cells read-end counts, as written by site_counts_from_lraa_support.py
+load_site_counts = function(prefix) {
     m = readMM(paste0(prefix, ".site_counts.mtx.gz"))
     m = as(m, "CsparseMatrix")
     rownames(m) = read_tsv(paste0(prefix, ".sites.tsv.gz"), col_names = FALSE, show_col_types = FALSE)$X1
