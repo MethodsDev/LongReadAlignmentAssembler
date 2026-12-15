@@ -24,7 +24,7 @@ full, genome-wide analysis:
 ```
 make test          # the pipeline, then check_results.py (about 6 min with CPU=4)
 make test CPU=8
-make test_string_labels   # also rerun it with clusters named CT00..CT13 and compare (same calls; DEXSeq statistics to fitting precision)
+make test_string_labels   # also rerun it with clusters named CT00..CT13 and compare (same counts and calls; DEXSeq statistics differ slightly)
 make figures       # read-track figures for the showcase events (read_tracks.*.pdf)
 make clean
 ```

@@ -11,11 +11,13 @@
               (as sets of lines: tables sorted by cluster name list 13 before 7 but CT07 before CT13);
             - the DEXSeq tables must have the same rows and the same calls (stable genes, seeds
               significant, pairwise padj < 0.05, events and their high_confidence). Their statistics
-              agree only to fitting precision: DEXSeq names its 'sample' factor levels after the
-              pseudo-replicates (Cluster_1.r1, Cluster_10.r1, ... vs CT01.r1, CT02.r1, ...), so the
-              design columns come in another order and the iterative fits stop at slightly different
-              points. The largest relative difference is printed (large ones are
-              tiny p-values, e.g. 1e-30 vs 1e-28).
+              are not compared with a tolerance; the largest relative difference is printed. On
+              this test, q-values of ordinary size differ by up to about 1% and tiny p-values by
+              more. The likely cause (not tested): DEXSeq orders its 'sample' factor by the
+              pseudo-replicate names (Cluster_1.r1, Cluster_10.r1, ... vs CT01.r1, CT02.r1, ...),
+              so the design columns come in another order and the iterative fits stop at slightly
+              different points. A call near a threshold could therefore move when clusters are
+              renamed.
 """
 
 import argparse
@@ -116,7 +118,7 @@ def compare(prefix, sdir):
         same, why = compare_dexseq(f, sdir)
         print(("ok    " if same else "FAIL  ") + f"{f}: {why}")
         bad += not same
-    print(f"\n{bad} file(s) differ" if bad else "\nstring cluster labels: same results (DEXSeq statistics to fitting precision)")
+    print(f"\n{bad} file(s) differ" if bad else "\nstring cluster labels: same counts, classes, isoforms and calls (DEXSeq statistics not compared with a tolerance)")
     sys.exit(1 if bad else 0)
 
 

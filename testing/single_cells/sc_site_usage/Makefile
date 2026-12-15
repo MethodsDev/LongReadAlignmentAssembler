@@ -4,8 +4,8 @@
 #   make test     run the whole pipeline on data/ and check the expected switches
 #   make test_string_labels
 #                 rerun it with the clusters named CT00..CT13 instead of 0..13 and check, once the
-#                 names are mapped back, that every table and call is the same (DEXSeq statistics to
-#                 fitting precision; see check_string_labels.py)
+#                 names are mapped back, that every table and call is the same (DEXSeq statistics
+#                 differ slightly; see check_string_labels.py)
 #   make figures  also draw the showcase events' read-track figures (R tidyverse, cowplot)
 #   make clean
 #

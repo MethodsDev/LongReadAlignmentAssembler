@@ -55,7 +55,8 @@ Single-cell differential TSS / PolyA site usage (util/sc/site_usage/; run output
   unspliced_site) from those isoforms' intron chains. Writes
   <prefix>.site_pairs.splicing.final.tsv and <prefix>.<KIND>.events.isoforms.tsv.
 - Cluster labels may be names as well as numbers (letters, digits, '_', '+', '-'). The cluster
-  file is read the same way by the site-usage scripts (cell_clusters.py): a header line is recognised,
+  file is read the same way by the scripts of the site-usage workflow (cell_clusters.py; the
+  other util/sc scripts still take integer labels only): a header line is recognised,
   and a malformed line, a label that is not allowed, a barcode in two clusters, or a cluster
   with no per-cluster quant in the tarball stops the run instead of dropping cells silently.
   Numeric labels keep their numeric order, so results with numeric labels are unchanged.
