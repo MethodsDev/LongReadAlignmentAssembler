@@ -32,6 +32,9 @@ import numpy as np
 from scipy import sparse
 from scipy.io import mmread
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import cell_clusters  # noqa: E402
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -93,15 +96,8 @@ def main():
 
 
 def parse_cell_clusters(filename):
-    barcodes, cluster_of = [], {}
-    for line in open(filename):
-        f = line.rstrip("\n").split("\t")
-        if len(f) < 2 or not f[1].strip().lstrip("-").isdigit():
-            continue
-        if f[0] not in cluster_of:
-            barcodes.append(f[0])
-        cluster_of[f[0]] = "Cluster_" + f[1].strip()
-    return barcodes, cluster_of
+    """(barcodes in file order, {barcode: Cluster_<label>}); see cell_clusters.py"""
+    return cell_clusters.read_named_cell_clusters(filename)
 
 
 def write_mtx(filename, m):

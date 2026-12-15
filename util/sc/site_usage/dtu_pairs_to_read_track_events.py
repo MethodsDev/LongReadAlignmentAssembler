@@ -34,6 +34,11 @@ import logging
 import re
 import tarfile
 
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import cell_clusters  # noqa: E402
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -88,10 +93,10 @@ def main():
         for mem in tar:
             if not mem.name.endswith("quant.expr"):
                 continue
-            cm = re.search(r"\.(\d+)\.LRAA\.", mem.name.split("/")[-1])
-            if not cm:
+            lab = cell_clusters.quant_member_cluster(mem.name)
+            if lab is None:
                 continue
-            cl = "Cluster_" + cm.group(1)
+            cl = cell_clusters.cluster_name(lab)
             fh = io.TextIOWrapper(tar.extractfile(mem))
             hdr = None
             for line in fh:
@@ -134,7 +139,7 @@ def main():
 
     out, skipped = [], []
     for p in pairs:
-        cl = lambda x: "Cluster_" + x.replace("Cluster_", "")
+        cl = lambda x: cell_clusters.cluster_name(cell_clusters.cluster_label(x))
         g = pick(p["gained_id"], cl(p["cluster_B"]))
         l = pick(p["lost_id"], cl(p["cluster_A"]))
         if g is None or l is None:

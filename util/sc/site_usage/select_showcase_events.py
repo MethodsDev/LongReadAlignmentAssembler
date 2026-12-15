@@ -43,6 +43,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from build_site_event_read_tracks import parse_FSM  # noqa: E402
+import cell_clusters  # noqa: E402
 
 GROUPS = {"terminal_usage": lambda c: c == "alt_terminal_usage",
           "alt_splicing": lambda c: str(c).startswith("alt_splicing")}
@@ -65,11 +66,7 @@ def main():
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
-    sizes = collections.Counter()
-    for line in open(args.cell_clusters):
-        f = line.rstrip("\n").split("\t")
-        if len(f) >= 2 and f[1].strip().lstrip("-").isdigit():
-            sizes["Cluster_" + f[1].strip()] += 1
+    sizes = collections.Counter(cell_clusters.read_named_cell_clusters(args.cell_clusters)[1].values())
 
     fsm, assigned, by_cluster = parse_FSM(args.cluster_quant_tar)
     gene_isoforms, tx_span = multi_exon_isoforms_by_gene(args.gtf)
@@ -81,7 +78,7 @@ def main():
         own = set(gene_isoforms.get(gene_key, []))
         tids = [t for t in carriers.get(site, ()) if t in own] or [t for t in carriers.get(site, ()) if t]
         ok = [t for t in tids if fsm.get(t, 0) >= args.min_uniq_FSM] or tids
-        reads = by_cluster.get(cl.replace("Cluster_", ""), {})
+        reads = by_cluster.get(cell_clusters.cluster_label(cl), {})
         return sorted(ok, key=lambda t: (-reads.get(t, 0), -assigned.get(t, 0), -fsm.get(t, 0), t))
 
     def draw_pair(r):

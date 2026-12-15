@@ -52,6 +52,10 @@ import tarfile
 
 import pysam
 
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import cell_clusters  # noqa: E402
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -101,11 +105,8 @@ def main():
     events = list(csv.DictReader(open(args.events), delimiter="\t"))
     sites = {r["site_id"]: r for r in csv.DictReader(open(args.sites), delimiter="\t")}
     fsm, assigned, by_cluster = parse_FSM(args.cluster_quant_tar)
-    cluster_of = {}
-    for line in open(args.cell_clusters):
-        f = line.rstrip("\n").split("\t")
-        if len(f) >= 2 and f[1].strip().lstrip("-").isdigit():
-            cluster_of[f[0]] = f[1].strip()
+    cluster_of = cell_clusters.read_cell_clusters(args.cell_clusters)[1]
+    cell_clusters.check_quant_clusters(by_cluster, {e[k] for e in events for k in ("cluster_A", "cluster_B")})
 
     # choose the isoform per site
     for e in events:
@@ -116,7 +117,7 @@ def main():
             if not tids:
                 raise SystemExit(f"{e['tag']}: site {e[side + '_site']} carries no isoform")
             ok = [t for t in tids if fsm.get(t, 0) >= args.min_uniq_FSM] or tids
-            favoured = (e["cluster_B"] if side == "gained" else e["cluster_A"]).replace("Cluster_", "")
+            favoured = cell_clusters.cluster_label(e["cluster_B"] if side == "gained" else e["cluster_A"])
             in_cl = by_cluster.get(favoured, {})
             e[f"{side}_tx"] = max(ok, key=lambda t: (in_cl.get(t, 0), assigned.get(t, 0), fsm.get(t, 0), t))
         if e["gained_tx"] == e["lost_tx"]:
@@ -148,7 +149,7 @@ def main():
     manifest = []
     for e in events:
         tag = e["tag"]
-        clusters = [e["cluster_A"].replace("Cluster_", ""), e["cluster_B"].replace("Cluster_", "")]
+        clusters = [cell_clusters.cluster_label(e["cluster_A"]), cell_clusters.cluster_label(e["cluster_B"])]
         txs = [e["gained_tx"], e["lost_tx"]]
         chrom, strand = exons[txs[0]]["chrom"], exons[txs[0]]["strand"]
         lo = min(min(s for s, _ in exons[t]["exons"]) for t in txs) - 50
@@ -325,8 +326,7 @@ def parse_FSM(tar):
     with tarfile.open(tar) as tf:
         for mem in tf.getmembers():
             if mem.name.endswith("quant.expr"):
-                m = re.search(r"\.([^./]+)\.LRAA[^/]*$", mem.name)
-                cl = m.group(1) if m else None
+                cl = cell_clusters.quant_member_cluster(mem.name)
                 rows = csv.DictReader((l for l in io.TextIOWrapper(tf.extractfile(mem)) if not l.startswith("#")),
                                       delimiter="\t")
                 for r in rows:

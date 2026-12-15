@@ -63,6 +63,9 @@ import LRAA_Globals  # noqa: E402
 import RdnaMask  # noqa: E402
 import Util_funcs  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "site_usage"))
+import cell_clusters  # noqa: E402
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -163,13 +166,8 @@ def parse_gtf_exons(gtf, want):
 
 
 def parse_cell_clusters(filename):
-    cell_to_cluster = {}
-    for line in open(filename):
-        f = line.rstrip("\n").split("\t")
-        if len(f) < 2 or not f[1].strip().lstrip("-").isdigit():
-            continue  # header
-        cell_to_cluster[f[0]] = "Cluster_" + f[1].strip()
-    return cell_to_cluster
+    """{barcode: Cluster_<label>}; see util/sc/site_usage/cell_clusters.py"""
+    return cell_clusters.read_named_cell_clusters(filename)[1]
 
 
 def read_geometry(read):

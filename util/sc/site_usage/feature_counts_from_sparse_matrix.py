@@ -45,6 +45,7 @@ from scipy import sparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from site_counts_from_lraa_support import parse_cell_clusters  # noqa: E402
+import cell_clusters  # noqa: E402
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
@@ -145,11 +146,11 @@ def write_library(m, clusters, filename):
     col_sums = np.asarray(m.sum(axis=0)).ravel()
     for cl, v in zip(clusters, col_sums):
         tot[cl] += v
-    order = sorted(tot, key=lambda c: int(c.replace("Cluster_", "")))
+    order = sorted(tot, key=cell_clusters.cluster_sort_key)
     # one row, columns named by the bare cluster number: the layout of
     # site_read_support_to_sparse_matrix.py's cluster_counts.tsv that annotate_site_usage_events.py reads
     pd.DataFrame([[tot[c] for c in order]], index=["all_features"],
-                 columns=[c.replace("Cluster_", "") for c in order]).to_csv(filename, sep="\t")
+                 columns=[cell_clusters.cluster_label(c) for c in order]).to_csv(filename, sep="\t")
 
 
 def write_mtx_real(filename, m):

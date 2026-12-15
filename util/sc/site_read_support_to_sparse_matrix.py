@@ -71,6 +71,9 @@ import RdnaMask  # noqa: E402
 import Util_funcs  # noqa: E402
 from Pretty_alignment import Pretty_alignment  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "site_usage"))
+import cell_clusters  # noqa: E402
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -347,19 +350,13 @@ def write_site_table(path, sites, m):
 
 
 def parse_cell_clusters(path):
-    clusters = {}
-    for line in open(path):
-        f = line.rstrip("\n").split("\t")
-        if len(f) < 2 or f[1].strip().lower() in ("cluster", "seurat_clusters", "cell_cluster"):
-            continue
-        clusters[f[0]] = f[1].strip()
-    return clusters
+    """{barcode: cluster label}; see site_usage/cell_clusters.py"""
+    return cell_clusters.read_cell_clusters(path)[1]
 
 
 def write_cluster_counts(path, sites, m, barcodes, clusters):
     labels = [clusters.get(cb) for cb in barcodes]
-    names = sorted({x for x in labels if x is not None}, key=lambda x: (not x.lstrip("-").isdigit(),
-                                                                         int(x) if x.lstrip("-").isdigit() else 0, x))
+    names = sorted({x for x in labels if x is not None}, key=cell_clusters.cluster_sort_key)
     col = {n: i for i, n in enumerate(names)}
     keep = [i for i, x in enumerate(labels) if x is not None]
     agg = sparse.csr_matrix((np.ones(len(keep)), (keep, [col[labels[i]] for i in keep])),

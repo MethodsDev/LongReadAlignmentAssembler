@@ -76,6 +76,8 @@ import LRAA_Globals  # noqa: E402
 import RdnaMask  # noqa: E402
 import Util_funcs  # noqa: E402
 from Pretty_alignment import Pretty_alignment  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import cell_clusters  # noqa: E402
 
 _CLIP_KEY = {"TSS": "max_soft_clip_at_TSS", "PolyA": "max_soft_clip_at_PolyA"}
 
@@ -156,10 +158,7 @@ def main():
 
 
 def parse_cells(filename):
-    for line in open(filename):
-        f = line.rstrip("\n").split("\t")
-        if len(f) >= 2 and f[1].strip().lstrip("-").isdigit():
-            yield f[0]
+    return cell_clusters.read_cell_clusters(filename)[0]
 
 
 def index_sites(sites):

@@ -138,18 +138,16 @@ class ReadEndChecker:
         self.gtf = args.gtf
         self.feats = pd.read_csv(args.features, sep="\t", low_memory=False).set_index("site_id")
         _, self.assigned, self.by_cluster = parse_FSM(args.cluster_quant_tar)
-        self.cluster_of = {}
-        for line in open(args.cell_clusters):
-            f = line.rstrip("\n").split("\t")
-            if len(f) >= 2 and f[1].strip().lstrip("-").isdigit():
-                self.cluster_of[f[0]] = "Cluster_" + f[1].strip()
+        import cell_clusters
+        self.cluster_label = cell_clusters.cluster_label
+        self.cluster_of = cell_clusters.read_named_cell_clusters(args.cell_clusters)[1]
         self.bam = pysam.AlignmentFile(args.bam)
         self.genome = pysam.FastaFile(args.genome_fa)
         self.exon_cache = {}
 
     def pick(self, feature, cluster):
         tids = [t for t in str(self.feats.loc[feature, "transcript_ids"]).split(",") if t]
-        in_cl = self.by_cluster.get(cluster.replace("Cluster_", ""), {})
+        in_cl = self.by_cluster.get(self.cluster_label(cluster), {})
         return max(tids, key=lambda t: (in_cl.get(t, 0), self.assigned.get(t, 0), t))
 
     def check(self, ev, kind):
