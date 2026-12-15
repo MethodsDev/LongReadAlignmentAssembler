@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 
-"""The cell-cluster file of the single-cell differential usage scripts (util/sc/site_usage/,
-util/sc/site_read_support_to_sparse_matrix.py, util/sc/diff_iso_usage/alt_termini_read_check.py),
-read one way everywhere.
+"""The cell-cluster file of the single-cell differential site usage workflow
+(docs/single_cell_site_usage.md: util/sc/site_read_support_to_sparse_matrix.py and the
+util/sc/site_usage/ scripts it names), read one way everywhere.
 
 Format: one cell per line, cell barcode <TAB> cluster label. The label may be a number (Seurat
 clusters) or a name ("CD14_Mono"); it must consist of letters, digits, '_', '+' or '-', because

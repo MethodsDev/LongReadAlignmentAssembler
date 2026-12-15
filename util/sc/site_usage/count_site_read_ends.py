@@ -34,11 +34,6 @@ from multiprocessing import Pool
 import numpy as np
 import pysam
 
-import os
-import sys
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import cell_clusters  # noqa: E402
-
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -111,8 +106,17 @@ def main():
 
 
 def parse_cell_clusters(filename):
-    """(barcodes in file order, {barcode: Cluster_<label>}); see cell_clusters.py"""
-    return cell_clusters.read_named_cell_clusters(filename)
+    barcodes, cell_cluster = [], {}
+    for line in open(filename):
+        f = line.rstrip("\n").split("\t")
+        if len(f) < 2 or not f[1].strip().lstrip("-").isdigit():
+            continue  # header
+        cb = f[0]
+        if cb not in cell_cluster:
+            barcodes.append(cb)
+        cell_cluster[cb] = "Cluster_" + f[1].strip()
+    return barcodes, cell_cluster
+
 
 def index_sites(sites):
     """(kind, contig, strand) -> sorted span starts, span ends, windows, row numbers"""

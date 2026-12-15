@@ -66,7 +66,6 @@ import pysam
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from build_site_event_read_tracks import parse_FSM, parse_gtf, blocks  # noqa: E402
-import cell_clusters  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "diff_iso_usage"))
 from alt_termini_read_check import check_pair, make_read_filter, transcript_strand  # noqa: E402
@@ -115,8 +114,12 @@ def main():
     args = p.parse_args()
     anchors = [g for g in args.anchor_genes.split(",") if g]
 
-    cluster_of = cell_clusters.read_named_cell_clusters(args.cell_clusters)[1]
-    n_cells = collections.Counter(cluster_of.values())
+    cluster_of, n_cells = {}, collections.Counter()
+    for line in open(args.cell_clusters):
+        f = line.rstrip("\n").split("\t")
+        if len(f) >= 2 and f[1].strip().lstrip("-").isdigit():
+            cluster_of[f[0]] = "Cluster_" + f[1].strip()
+            n_cells[cluster_of[f[0]]] += 1
 
     ev = pd.read_csv(f"{args.dexseq_prefix}.{args.kind}.events.tsv", sep="\t", low_memory=False)
     usage = pd.read_csv(f"{args.dexseq_prefix}.{args.kind}.cluster_usage.tsv.gz", sep="\t")
@@ -142,7 +145,6 @@ def main():
 
     # 2. drawn isoforms
     fsm, assigned, by_cluster = parse_FSM(args.cluster_quant_tar)
-    cell_clusters.check_quant_clusters(by_cluster, set(cand.cluster_A) | set(cand.cluster_B))
     rows = []
     for _, r in cand.iterrows():
         d = r.to_dict()
@@ -150,7 +152,7 @@ def main():
         for side, cl in (("gained", r.cluster_B), ("lost", r.cluster_A)):
             tids = [t for t in str(feats.loc[r[f"{side}_feature"], "transcript_ids"]).split(",") if t]
             ok = [t for t in tids if fsm.get(t, 0) >= args.min_uniq_FSM]
-            in_cl = by_cluster.get(cell_clusters.cluster_label(cl), {})
+            in_cl = by_cluster.get(cl.replace("Cluster_", ""), {})
             d[f"{side}_tx"] = max(ok, key=lambda t: (in_cl.get(t, 0), assigned.get(t, 0), t)) if ok else ""
             d[f"{side}_tx_uniq_FSM"] = fsm.get(d[f"{side}_tx"], 0) if ok else max([fsm.get(t, 0) for t in tids] or [0])
             if not ok:

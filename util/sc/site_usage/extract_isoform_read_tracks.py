@@ -33,10 +33,6 @@ import sys
 
 import pysam
 
-import os
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import cell_clusters  # noqa: E402
-
 logger = logging.getLogger(__name__)
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 
@@ -65,7 +61,11 @@ def main():
 
     want_tx = set(args.transcripts.split(","))
     keep_clusters = set(args.clusters.split(",")) if args.clusters else None
-    cluster_of = cell_clusters.read_cell_clusters(args.cell_clusters)[1]
+    cluster_of = {}
+    for line in open(args.cell_clusters):
+        f = line.rstrip("\n").split("\t")
+        if len(f) >= 2 and f[1].strip().lstrip("-").isdigit():
+            cluster_of[f[0]] = f[1].strip()
 
     groups = collections.defaultdict(list)  # (tx, cluster) -> [molecule name]
     opener = gzip.open if args.tracking.endswith(".gz") else open
