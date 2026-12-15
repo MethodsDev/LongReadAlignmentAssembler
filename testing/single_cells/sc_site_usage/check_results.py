@@ -75,6 +75,22 @@ def main():
         check(len(s) == 1 and s.splicing_class.iloc[0] == sclass,
               f"{label}: splicing class {s.splicing_class.iloc[0] if len(s) else None} (expected {sclass})")
 
+    # site_events_to_isoforms.py: every pair of this test is decided by its reads, so the final class is the
+    # read-based one; each expected event is described by two different isoforms of its gene
+    final = pd.read_csv(f"{dex}.site_pairs.splicing.final.tsv", sep="\t", keep_default_na=False)
+    check(len(final) == len(split) and (final.splicing_class == final.reads_class).all()
+          and set(final.class_source) == {"reads"},
+          f"final splicing classes: {len(final)} pairs, all decided by their reads")
+    iso = {k: pd.read_csv(f"{dex}.{k}.events.isoforms.tsv", sep="\t", keep_default_na=False) for k in ("TSS", "PolyA")}
+    for kind, gene, pair, gained, delta, sclass, etype in EXPECTED_EVENTS:
+        e = iso[kind]
+        e = e[(e.gene_symbol == gene) & (e.cluster_A == pair[0]) & (e.cluster_B == pair[1])]
+        ok = len(e) == 1 and e.splicing_class.iloc[0] == sclass and e.gained_isoform.iloc[0] != "" \
+            and e.lost_isoform.iloc[0] not in ("", e.gained_isoform.iloc[0]) \
+            and e.gained_isoform.iloc[0] in e.gained_transcript_ids.iloc[0].split(",")
+        check(ok, f"{kind} {gene} {pair[0]}->{pair[1]}: related to isoforms "
+                  f"({e.gained_isoform.iloc[0] if len(e) else None} / {e.lost_isoform.iloc[0] if len(e) else None}), {sclass}")
+
     # showcase read tracks: only dominant switches are showcased (the gained site is the
     # gene's most-used site in cluster B, the lost site the most-used in cluster A). AIF1's
     # PolyA switch is a real site event that doesn't qualify: another PolyA site leads.

@@ -2,6 +2,10 @@
 # test on seven PBMC genes (see README.md for the walk-through and the method).
 #
 #   make test     run the whole pipeline on data/ and check the expected switches
+#   make test_string_labels
+#                 rerun it with the clusters named CT00..CT13 instead of 0..13 and check, once the
+#                 names are mapped back, that every table and call is the same (DEXSeq statistics to
+#                 fitting precision; see check_string_labels.py)
 #   make figures  also draw the showcase events' read-track figures (R tidyverse, cowplot)
 #   make clean
 #
@@ -20,11 +24,11 @@ DEX        := $(P).dexseq
 KINDS      := TSS PolyA
 EVENTS     := $(foreach k,$(KINDS),$(DEX).$(k).events.tsv)
 
-.PHONY: test test_wdls figures clean
+.PHONY: test test_string_labels test_wdls figures clean
 .DELETE_ON_ERROR:
 .SECONDARY:
 
-test: read_tracks/manifest.tsv
+test: read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv
 	python3 check_results.py --prefix $(P)
 
 # 1. site table: LRAA's sites, assigned to genes
@@ -64,6 +68,13 @@ $(DEX).site_pairs.splicing.tsv: $(EVENTS) $(UTIL)/classify_site_pairs_by_splicin
 		--sites $(P).sites.tsv --gene_spans $(P).gene_spans.tsv --bam $(D)/reads.bam \
 		--cell_clusters $(D)/cell_clusters.tsv --HiFi --CPU $(CPU) --output $@
 
+# 6b. the isoforms that describe each event, and the splicing class of pairs the reads leave undecided
+# (the workflow's pooled final_quant_expr is the usual --quant; this test has only the per-cluster quants)
+$(DEX).site_pairs.splicing.final.tsv: $(DEX).site_pairs.splicing.tsv $(UTIL)/site_events_to_isoforms.py
+	python3 $(UTIL)/site_events_to_isoforms.py --splicing $< --sites $(P).sites.tsv \
+		--cluster_quant_tar $(D)/cluster_quant.tar.gz --gtf $(D)/models.gtf --output $@ \
+		--events $(foreach k,$(KINDS),$(k)=$(DEX).$(k).events.tsv) --events_output_prefix $(DEX)
+
 # 7. showcase events and their read-track data
 read_tracks/events.tsv: $(DEX).site_pairs.splicing.tsv $(UTIL)/select_showcase_events.py
 	mkdir -p read_tracks
@@ -76,6 +87,17 @@ read_tracks/manifest.tsv: read_tracks/events.tsv $(UTIL)/build_site_event_read_t
 		--cluster_quant_tar $(D)/cluster_quant.tar.gz --tracking $(D)/tracking.tsv.gz --bam $(D)/reads.bam \
 		--cell_clusters $(D)/cell_clusters.tsv --max_reads 30 --outdir read_tracks
 
+# the same pipeline with string cluster labels (CT00..CT13: they sort as 0..13 do, so the cells are dealt
+# into the same pseudo-replicates and the same calls must come out)
+STR := string_labels
+test_string_labels: test
+	rm -rf $(STR) && mkdir -p $(STR)/data
+	for f in $(D)/*; do ln -s ../../$$f $(STR)/data/; done
+	rm $(STR)/data/cell_clusters.tsv $(STR)/data/cluster_quant.tar.gz
+	python3 check_string_labels.py --relabel --data $(D) --outdir $(STR)/data
+	$(MAKE) -C $(STR) -f ../Makefile LRAA_HOME=$(LRAA_HOME) CPU=$(CPU) read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv
+	python3 check_string_labels.py --compare --prefix $(P) --string_dir $(STR)
+
 # no WDL in this test; the target exists for testing/single_cells' loop over test dirs
 test_wdls:
 	@echo "sc_site_usage: no WDL to test"
@@ -84,4 +106,4 @@ figures: read_tracks/manifest.tsv
 	Rscript figures.R
 
 clean:
-	rm -rf support read_tracks read_tracks.*.pdf $(P).* dexseq.*.log make.log
+	rm -rf support read_tracks read_tracks.*.pdf $(P).* dexseq.*.log make.log $(STR)
