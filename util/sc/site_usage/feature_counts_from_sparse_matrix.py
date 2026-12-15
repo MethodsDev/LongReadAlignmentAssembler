@@ -166,8 +166,12 @@ def write_mtx_real(filename, m):
 
 
 def parse_sp_gtf(gtf):
-    """transcript_id -> (chrom, strand, main TSS pos, main PolyA pos) from the splice-pattern gtf: the
-    TSS_sites / PolyA_sites with most support, else the transcript terminus when TSS / PolyA "True", else None"""
+    """pattern id -> (chrom, strand, main TSS pos, main PolyA pos) from the splice-pattern gtf: the
+    TSS_sites / PolyA_sites with most support, else the transcript terminus when TSS / PolyA "True", else None.
+
+    Keyed by the pattern id as written: SYMBOL^hash when the collapsed gtf was made from the gene-symbol
+    gtf, the bare hash in the workflow's final_splice_pattern_collapsed_gtf (collapsed before gene symbols
+    are added). sp_gtf_lookup() matches the matrix's SYMBOL^hash ids to either."""
     att_re = re.compile(r'(\S+) "([^"]*)"')
     info = {}
     for line in open(gtf):
@@ -192,6 +196,13 @@ def parse_sp_gtf(gtf):
     return info
 
 
+def sp_gtf_lookup(sp, feature_id):
+    """a matrix pattern (SYMBOL^hash) in the parsed splice-pattern gtf: by its id, else by its bare hash
+    (a gtf with bare hash ids); None if absent. The collapse refuses a pattern carried by two genes, so a
+    hash names one pattern."""
+    return sp.get(feature_id) or sp.get(feature_id.split("^", 1)[-1])
+
+
 def splice_pattern_features(features, tx, sp_gtf):
     sp = parse_sp_gtf(sp_gtf)
     members = tx.groupby("transcript_splice_hash_code").agg(
@@ -210,14 +221,15 @@ def splice_pattern_features(features, tx, sp_gtf):
             continue
         mem = members.loc[h]
         sym = own_symbol(fid) or mem.named_symbols.split(",")[0]
-        chrom, strand, tss, polya = sp.get(fid, (mem.chrom, mem.strand, None, None))
+        sp_info = sp_gtf_lookup(sp, fid)
+        chrom, strand, tss, polya = sp_info or (mem.chrom, mem.strand, None, None)
         ambiguous = "," in mem.named_symbols or (bool(mem.named_symbols) and sym != mem.named_symbols)
         rows.append(i)
         recs.append({"site_id": fid, "competing": bool(sym) and not ambiguous and mem.num_exons > 1,
                      "gene_key": f"{sym}|{chrom}|{strand}" if sym else "", "gene_symbol": sym,
                      "chrom": chrom, "strand": strand, "num_exons": int(mem.num_exons),
                      "main_TSS": "" if tss is None else tss, "main_PolyA": "" if polya is None else polya,
-                     "in_sp_gtf": fid in sp, "isoform_symbols": mem.named_symbols, "transcript_ids": mem.isoforms})
+                     "in_sp_gtf": sp_info is not None, "isoform_symbols": mem.named_symbols, "transcript_ids": mem.isoforms})
     table = pd.DataFrame(recs)
     logger.info("splice patterns: %d unspliced features left out, %d not in the transcript map; "
                 "%d of %d kept patterns not in the sp gtf; %d marked non-competing (isoforms of several genes)",
