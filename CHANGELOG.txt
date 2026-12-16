@@ -14,6 +14,9 @@ runs are unchanged.
   highest among the introns overlapping it on the same strand. Introns of the input GTF are never
   removed. The clean-read criterion follows ESPRESSO (Gao et al. 2023, Sci Adv,
   doi:10.1126/sciadv.abq5072), implemented independently in pylib/JunctionQuality.py.
+- That locus maximum leaves out an intron spanning the junction with more than
+  junction_clean_container_margin_nt (250) bases to spare on both sides, e.g. a host-gene intron
+  over a nested gene; 0 counts every overlapping intron.
 - --pasa_mode sets min_FSM_reads_novel_isoform to 0 (a chained model need not have a read
   spanning its whole chain); --preassembled_input sets min_FSM_reads_novel_isoform and
   junction_clean_min_reads to 1. With both flags, --pasa_mode's 0 applies.

@@ -957,9 +957,16 @@ config = {
     # it on the same strand (itself included; 0 tests every intron). Introns of the input
     # GTF (reference annotation, or the guide of a cluster run) are never removed.
     # junction_clean_min_reads 0 disables.
+    # An intron that spans the candidate with more than junction_clean_container_margin_nt
+    # to spare on BOTH sides (so it contains the candidate and shares neither splice site,
+    # e.g. a host-gene intron over a nested gene) does not count among those overlapping
+    # introns. A container with an end within the margin, or sharing a splice site, still
+    # counts, as do partial overlaps, so alignment slides of a strong junction stay minor.
+    # 0: every overlapping intron counts.
     "junction_clean_min_reads": 2,
     "junction_clean_window": 5,
     "junction_clean_max_locus_ratio": 0.05,
+    "junction_clean_container_margin_nt": 250,
     # A model that only overlaps a longer one, and has an intron the longer one lacks,
     # cannot be its degradation product. True spares it from that prune.
     "degradation_prune_requires_shared_introns": True,

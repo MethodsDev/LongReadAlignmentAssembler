@@ -2420,7 +2420,8 @@ class Splice_graph:
         An intron is removed when fewer than junction_clean_min_reads of its reads are clean at
         the junction (JunctionQuality.py) and its read support is below
         junction_clean_max_locus_ratio of the highest among the introns overlapping it (0: no
-        locus condition). Input-GTF introns are kept. Runs before the low-frequency intron
+        locus condition), not counting introns that span it with more than
+        junction_clean_container_margin_nt to spare on both sides. Input-GTF introns are kept. Runs before the low-frequency intron
         rules, so an intron removed here cannot be kept by min_reads_retain_alt_intron.
         """
         clean_counts = self._intron_clean_read_counts
@@ -2434,7 +2435,8 @@ class Splice_graph:
                 [
                     (*intron.get_coords(), intron.get_read_support())
                     for intron in self._intron_objs.values()
-                ]
+                ],
+                container_margin=LRAA_Globals.config["junction_clean_container_margin_nt"],
             )
             if max_locus_ratio > 0
             else None

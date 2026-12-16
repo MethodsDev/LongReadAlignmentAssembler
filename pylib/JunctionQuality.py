@@ -149,15 +149,24 @@ def count_clean_reads_per_intron(
     return counts
 
 
-def locus_support_ratios(introns):
-    """Each intron's read support over the highest support among the introns overlapping it.
+def locus_support_ratios(introns, container_margin=0):
+    """Each intron's read support over the highest support among its locus competitors.
 
-    introns: iterable of (lend, rend, support); an intron overlaps itself, so ratios are <= 1.
-    Returns {(lend, rend): ratio}, with ratio 1.0 where the top support is 0.
+    introns: iterable of (lend, rend, support). Returns {(lend, rend): ratio}, with ratio 1.0
+    where the top support is 0.
 
-    The top support over intron i = max over j with lend_j <= rend_i and rend_j >= lend_i, taken
-    in two parts: introns starting inside [lend_i, rend_i] (a range maximum over introns sorted
-    by start), and introns starting before lend_i that reach it (a sweep in start order).
+    The competitors of intron i are the introns j overlapping it (lend_j <= rend_i and
+    rend_j >= lend_i), i itself included, so ratios are <= 1. With container_margin D > 0, an
+    intron that spans i with room to spare on both sides -- lend_j < lend_i - D and
+    rend_j > rend_i + D, so it contains i and shares neither splice site -- is not a competitor:
+    a host-gene intron over a nested gene, say. A container with an end within D of i's, or
+    sharing a splice site, still is, and so is every partial overlap.
+
+    D = 0: the top support is taken in two parts, introns starting inside [lend_i, rend_i] (a
+    range maximum over introns sorted by start) and introns starting before lend_i that reach it
+    (a sweep in start order). D > 0: the introns starting before lend_i that compete are those
+    starting in [lend_i - D, lend_i) that reach lend_i, and those ending in [lend_i, rend_i + D];
+    each is a two-sided range maximum, answered offline with a max segment tree.
     """
     import bisect
     import heapq
@@ -181,20 +190,94 @@ def locus_support_ratios(introns):
         level = (j - i + 1).bit_length() - 1
         return max(table[level][i], table[level][j - (1 << level) + 1])
 
-    ratios = {}
-    heap = []  # (-support, rend) of introns that start before the current lend
-    next_to_push = 0
-    for idx, (lend, rend, support) in enumerate(items):
-        while next_to_push < n and starts[next_to_push] < lend:
-            heapq.heappush(heap, (-supports[next_to_push], items[next_to_push][1]))
-            next_to_push += 1
-        # lends are visited in ascending order, so an intron ending before this one starts
-        # cannot overlap any later intron either
-        while heap and heap[0][1] < lend:
-            heapq.heappop(heap)
-        top = -heap[0][0] if heap else 0
+    # part 1, every D: introns starting inside [lend_i, rend_i] (all overlap i; none spans it)
+    top = []
+    for lend, rend, support in items:
         first = bisect.bisect_left(starts, lend)
         last = bisect.bisect_right(starts, rend) - 1
-        top = max(top, range_max(first, last))
-        ratios[(lend, rend)] = support / top if top > 0 else 1.0
-    return ratios
+        top.append(range_max(first, last))
+
+    if container_margin <= 0:
+        # part 2: introns starting before lend_i that reach it
+        heap = []  # (-support, rend) of introns that start before the current lend
+        next_to_push = 0
+        for idx, (lend, rend, support) in enumerate(items):
+            while next_to_push < n and starts[next_to_push] < lend:
+                heapq.heappush(heap, (-supports[next_to_push], items[next_to_push][1]))
+                next_to_push += 1
+            # lends are visited in ascending order, so an intron ending before this one starts
+            # cannot overlap any later intron either
+            while heap and heap[0][1] < lend:
+                heapq.heappop(heap)
+            if heap:
+                top[idx] = max(top[idx], -heap[0][0])
+    else:
+        D = container_margin
+        # part 2a: lend_j in [lend_i - D, lend_i) and rend_j >= lend_i. Queries in descending
+        # lend_i; introns with rend_j >= lend_i are inserted at their start-order index.
+        tree = _MaxTree(n)
+        by_rend = sorted(range(n), key=lambda j: -items[j][1])
+        k = 0
+        for idx in sorted(range(n), key=lambda i: -items[i][0]):
+            lend = items[idx][0]
+            while k < n and items[by_rend[k]][1] >= lend:
+                tree.update(by_rend[k], supports[by_rend[k]])
+                k += 1
+            first = bisect.bisect_left(starts, lend - D)
+            last = bisect.bisect_left(starts, lend) - 1
+            if first <= last:
+                top[idx] = max(top[idx], tree.query(first, last))
+        # part 2b: lend_j < lend_i and rend_j in [lend_i, rend_i + D]. Queries in ascending
+        # lend_i; introns with lend_j < lend_i are inserted at their rank by rend.
+        rends = sorted(set(x[1] for x in items))
+        tree = _MaxTree(len(rends))
+        next_to_push = 0
+        for idx, (lend, rend, support) in enumerate(items):
+            while next_to_push < n and starts[next_to_push] < lend:
+                j = next_to_push
+                tree.update(bisect.bisect_left(rends, items[j][1]), supports[j])
+                next_to_push += 1
+            first = bisect.bisect_left(rends, lend)
+            last = bisect.bisect_right(rends, rend + D) - 1
+            if first <= last:
+                top[idx] = max(top[idx], tree.query(first, last))
+
+    return {
+        (lend, rend): (support / top[idx] if top[idx] > 0 else 1.0)
+        for idx, (lend, rend, support) in enumerate(items)
+    }
+
+
+class _MaxTree:
+    """Point-update (keep the maximum), range-maximum segment tree over positions 0..n-1."""
+
+    def __init__(self, n):
+        self.size = 1
+        while self.size < n:
+            self.size *= 2
+        self.t = [float("-inf")] * (2 * self.size)
+
+    def update(self, pos, value):
+        i = pos + self.size
+        if value <= self.t[i]:
+            return
+        self.t[i] = value
+        i //= 2
+        while i:
+            self.t[i] = max(self.t[2 * i], self.t[2 * i + 1])
+            i //= 2
+
+    def query(self, lo, hi):  # inclusive
+        res = float("-inf")
+        lo += self.size
+        hi += self.size + 1
+        while lo < hi:
+            if lo & 1:
+                res = max(res, self.t[lo])
+                lo += 1
+            if hi & 1:
+                hi -= 1
+                res = max(res, self.t[hi])
+            lo //= 2
+            hi //= 2
+        return res

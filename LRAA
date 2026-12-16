@@ -3076,6 +3076,7 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     "junction_clean_min_reads",
     "junction_clean_window",
     "junction_clean_max_locus_ratio",
+    "junction_clean_container_margin_nt",
 ]
 
 

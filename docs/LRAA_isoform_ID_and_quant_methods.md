@@ -168,7 +168,10 @@ clean at a junction when its alignment has no mismatch, insertion or deletion wi
 `junction_clean_window` (5) reference bases of either splice site. An intron with fewer than
 `junction_clean_min_reads` (2) clean reads is removed when it is minor at its locus: its read
 support is below `junction_clean_max_locus_ratio` (5%) of the highest support among the introns
-overlapping it on the same strand, itself included. Introns of the input GTF are exempt.
+overlapping it on the same strand, itself included. An intron that spans it with more than
+`junction_clean_container_margin_nt` (250) bases to spare on both sides, such as a host-gene
+intron over a nested gene, is not counted; a spanning intron with an end within that margin, or
+sharing a splice site, is (0 counts every overlapping intron). Introns of the input GTF are exempt.
 `junction_clean_min_reads` 0 turns this off.
 Short terminal exon segments (≤13 bp in HiFi mode, ≤20 bp
 for ONT)
