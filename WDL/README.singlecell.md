@@ -84,6 +84,7 @@ Final cluster-guided results (primary deliverables):
 - `cluster_*_matrix` – cluster pseudobulk count/TPM matrices built from those files
 - `clusters_below_min_cells` – cluster and cell count of each cluster below `min_cells_for_cluster_discovery`, which had no discovery run of its own (empty when none)
 - `final_cluster_read_partition` – assigned reads per cluster, and of barcodes in no cluster (counted in the single-cell matrices, in no cluster's pseudobulk)
+- `rdna_mask_bed` – the rDNA mask LRAA uses for `referenceGenome` (regions whose alignments it discards), for the differential site-usage utilities' `--rdna_mask_bed` (docs/single_cell_differential_usage.md); any mode, skipped with `emit_rdna_mask_bed = false`
 - There is no per-cluster tracking output: a read's cluster is the cluster of the cell barcode leading its read name in `final_tracking` (`<barcode>^<UMI>^<read>`)
 - With `quant_only = true` the initial pass already is the pooled quantification of `initial_annot_gtf`, so the final outputs reuse it (same tracking, quant.expr and matrices) rather than running a second identical pass. This applies when `scattering_init` equals `scattering_final_quant` and neither `init_config_update_json` nor `region` is set
 

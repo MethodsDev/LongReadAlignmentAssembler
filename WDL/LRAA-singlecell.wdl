@@ -442,6 +442,13 @@ workflow LRAA_singlecell_wf {
     String docker = "us-central1-docker.pkg.dev/methods-dev-lab/lraa/lraa-core:latest"
     String docker_sc = "us-central1-docker.pkg.dev/methods-dev-lab/lraa/lraa-sc:latest"
 
+    # Emit the rDNA mask LRAA uses for referenceGenome (output rdna_mask_bed): the regions whose
+    # alignments LRAA discards, built by util/build_rdna_mask_bed.py with LRAA's own code and default
+    # settings on the whole genome. The differential site-usage utilities (util/sc/site_usage/,
+    # docs/single_cell_differential_usage.md) take it as --rdna_mask_bed. Costs one small task (minimap2,
+    # about 1.5 min and 14 GB for GRCh38); set false to skip it.
+    Boolean emit_rdna_mask_bed = true
+
     # Cell clusters with fewer cells get no cluster-guided isoform discovery of their
     # own; their cells stay in the initial pooled discovery and in the final quant.
     Int min_cells_for_cluster_discovery = 50
@@ -952,6 +959,14 @@ workflow LRAA_singlecell_wf {
   File? gene_unspliced_for_symbols = if run_cluster_guided then cluster_guided.sc_gene_unspliced_sparse_tar_gz else build_init_gene_body.gene_unspliced_sparse_dir_tgz
   File? gene_ambiguous_for_symbols = if run_cluster_guided then cluster_guided.sc_gene_ambiguous_sparse_tar_gz else build_init_gene_body.gene_ambiguous_sparse_dir_tgz
 
+  if (emit_rdna_mask_bed) {
+    call build_rdna_mask_bed {
+      input:
+        genome = referenceGenome,
+        docker = docker
+    }
+  }
+
   if (defined(ref_annot_gtf_source_gene_symbols) && defined(gene_sparse_for_symbols) && defined(isoform_sparse_for_symbols) && defined(splice_pattern_sparse_for_symbols) && defined(mapping_for_symbols)) {
     call GeneSymbols.Incorporate_gene_symbols as add_gene_symbols {
       input:
@@ -1078,6 +1093,8 @@ workflow LRAA_singlecell_wf {
     # includes reads from barcodes in no cluster, and its quant.expr.
     File? final_tracking = cluster_guided.LRAA_final_tracking
     File? final_quant_expr = cluster_guided.LRAA_final_quant_expr
+    # The rDNA mask LRAA uses for referenceGenome (emit_rdna_mask_bed), for the site-usage utilities
+    File? rdna_mask_bed = build_rdna_mask_bed.rdna_mask_bed
     File? final_sc_gene_sparse_tar_gz = cluster_guided.sc_gene_sparse_tar_gz
     File? final_sc_isoform_sparse_tar_gz = cluster_guided.sc_isoform_sparse_tar_gz
     File? final_sc_splice_pattern_sparse_tar_gz = cluster_guided.sc_splice_pattern_sparse_tar_gz
@@ -1131,6 +1148,33 @@ workflow LRAA_singlecell_wf {
     File? incl_gene_symbols_gene_unspliced_sparse_tar_gz = add_gene_symbols.updated_gene_unspliced_sparse_tar_gz
     File? incl_gene_symbols_gene_ambiguous_sparse_tar_gz = add_gene_symbols.updated_gene_ambiguous_sparse_tar_gz
   }
+}
+
+
+task build_rdna_mask_bed {
+    # The rDNA mask an LRAA run builds for this genome (pylib/RdnaMask.py, default settings and
+    # bundled cassette), as a bed of the regions whose alignments LRAA discards.
+    input {
+        File genome
+        String docker
+        Int cpu = 4
+        Int memoryGB = 24
+    }
+    Int disk_size = ceil(size(genome, "GiB") * 3) + 20
+    command <<<
+        set -euo pipefail
+        build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu}
+    >>>
+    output {
+        File rdna_mask_bed = "rdna_mask.bed"
+    }
+    runtime {
+        docker: docker
+        cpu: cpu
+        memory: "~{memoryGB} GiB"
+        disks: "local-disk ~{disk_size} HDD"
+        preemptible: 3
+    }
 }
 
 
