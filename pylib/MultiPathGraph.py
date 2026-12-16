@@ -166,10 +166,11 @@ class MultiPathGraph:
             # Include contig and strand in filename to avoid collisions across contigs/strands and processes
             component_descr_file = f"__MPGN_components_described.{self._contig_acc}.{self._contig_strand}.{ITER}.bed"
             if os.path.exists(component_descr_file):
-                raise RuntimeError(
-                    "Error! - delete existing file {}".format(component_descr_file)
-                )
-            component_descr_ofh = open(component_descr_file, "a")
+                # Left by an earlier run in this dir (a shard recomputed after its checkpoint
+                # was discarded) or by another process: never append to it; write beside it.
+                component_descr_file = component_descr_file[: -len(".bed")] + f".pid{os.getpid()}.bed"
+                logger.debug(f"debug component file exists; writing {component_descr_file}")
+            component_descr_ofh = open(component_descr_file, "w")
 
         sorted_component_ids = sorted(
             sg_component_to_mp_id.keys(),
