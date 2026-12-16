@@ -10,7 +10,7 @@ dependencies: they hold no LRAA code, are published on their own cadence by
 | `lraa-base` | `Dockerfile.base` | `build_docker.deps.sh` | Python with pysam, networkx, intervaltree, tqdm, lmdb, psutil, numpy, igraph and leidenalg; samtools; htslib; minimap2; gffcompare; perl |
 | `lraa-sc-base` | `Dockerfile.sc-base` | `build_docker.deps.sh` | `FROM lraa-base`, plus R with Seurat (CRAN) and presto, DropletUtils, tidyverse, edgeR, limma, DEXSeq and stageR, and pandas, scipy, matplotlib, seaborn, statsmodels, scikit-learn, pytest |
 | `lraa-core` | `Dockerfile.core` | release scripts | `FROM lraa-base`, plus the LRAA checkout |
-| `lraa-orf` | `Dockerfile.orf` | release scripts | `FROM lraa-base`, plus TransDecoder, diamond, the `blastp`/`makeblastdb` pair TransDecoder's `--blast_tool blastp` path runs, and the LRAA checkout |
+| `lraa-orf` | `Dockerfile.orf` | release scripts | `FROM lraa-base`, plus pyTransdecoder (in its own venv), gffread, diamond, the `blastp`/`makeblastdb` pair pyTD's `--blast-tool blastp` path runs, hmmer (`hmmsearch`/`hmmpress` for Pfam), and the LRAA checkout |
 | `lraa-sc` | `Dockerfile.sc` | release scripts | `FROM lraa-sc-base`, plus the LRAA checkout. 37 lines |
 | `lraa` | none | release scripts | the same digest as `lraa-core`, pushed under the plain name |
 
@@ -388,7 +388,7 @@ published images run LRAA and each pays for the base. `Dockerfile.core` adds
 nothing but the checkout, so a dependency put there would be missing from
 `lraa-sc` and `lraa-orf`, which build from the base rather than from core.
 Anything only an R script or a pandas/scipy helper needs belongs in
-`Dockerfile.sc`; anything only TransDecoder needs belongs in `Dockerfile.orf`.
+`Dockerfile.sc`; anything only ORF prediction needs belongs in `Dockerfile.orf`.
 
 Two dependencies are load-bearing in ways the imports do not show, both found
 by running the images rather than reading the source:
@@ -419,7 +419,7 @@ success.
 - `default-jre`. Nothing in the tree invokes java.
 - Seurat's `Suggests`, worth about 620 MB and led by BPCells at 219 MB. Seurat
   installs with `dependencies = NA`.
-- Most of NCBI BLAST+. TransDecoder's blastp path runs `blastp` and
+- Most of NCBI BLAST+. pyTD's blastp path runs `blastp` and
   `makeblastdb`; the other thirty programs cost 619 MB and are never invoked.
 - `libghc-zlib-dev`, a Haskell binding that drags in the 667 MB GHC toolchain.
   The C builds want `zlib1g-dev`.
