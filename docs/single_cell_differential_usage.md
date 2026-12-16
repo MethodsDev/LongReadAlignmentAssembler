@@ -41,7 +41,7 @@ All inputs come from one run of the cluster-guided single-cell workflow ([LRAA-s
 
 **The cluster file** has one cell per line: barcode, tab, cluster label. Labels can be numbers (Seurat clusters) or names such as `CD14_Mono`, made of letters, digits, `_`, `+` and `-` (no spaces or dots, because the label becomes part of file names). Use the file you gave the workflow, so the labels match the per-cluster files in `QUANT_TAR`. A one-line header is allowed: the `x` that R writes over row names, or a line like `cell_barcode<TAB>cluster`. The scripts stop with the line number if a line is malformed, a label is not allowed, or a barcode is in two clusters. In the outputs a cluster is called `Cluster_<label>`.
 
-DEXSeq statistics depend slightly on sample order, which follows the sorted cluster labels, so renaming clusters can shift q-values slightly (about 1% in the execution test, with names such as `CT00`..`CT13`) while the calls stay the same. Numeric labels sort as numbers, and digit runs in names sort as numbers too (`C2` before `C10`).
+DEXSeq statistics depend slightly on sample order, which follows the sorted cluster labels, so renaming clusters can shift q-values slightly (about 1% in a trial on the execution test's data with names that sort differently from the numbers) while the calls stay the same. Numeric labels sort as numbers, and digit runs in names sort as numbers too (`C2` before `C10`).
 
     x
     AAACAACGACAGTCTA        3
@@ -50,7 +50,7 @@ DEXSeq statistics depend slightly on sample order, which follows the sorted clus
 
 The final sparse matrices also hold barcodes that are in no cluster. The scripts keep only the barcodes in the cluster file.
 
-**The rDNA mask.** LRAA discards reads that overlap copies of the rDNA repeat in the genome. It finds them by aligning an rDNA repeat unit to the genome (the human unit is bundled with LRAA). The single-cell workflow (LRAA v0.54.0 or later) writes that mask as its `rdna_mask_bed` output.
+**The rDNA mask.** LRAA discards reads that overlap copies of the rDNA repeat in the genome. It finds them by aligning an rDNA repeat unit to the genome (the human unit is bundled with LRAA). The single-cell workflow (LRAA v0.54.0 or later) writes the whole-genome mask, built with LRAA's default settings, as its `rdna_mask_bed` output.
 
 ## Running it
 
