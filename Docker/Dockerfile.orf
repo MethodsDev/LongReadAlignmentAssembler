@@ -24,8 +24,10 @@ WORKDIR /build
 # pyTD in its own venv, so its numpy/biopython pins cannot move the packages
 # LRAA's own scripts import from the system python. Builder and runtime are the
 # same ubuntu:24.04, so the venv's /usr/bin/python3 resolves in both.
+# biopython has no wheel for this python and compiles here, hence python3-dev;
+# the compiler stays in the builder.
 ENV PYTRANSDECODER_VERSION=0.4.0
-RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends python3-venv && \
+RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends python3-venv python3-dev && \
     rm -rf /var/lib/apt/lists/* && \
     python3 -m venv /opt/pytransdecoder && \
     /opt/pytransdecoder/bin/pip install --no-cache-dir pytransdecoder==${PYTRANSDECODER_VERSION} && \
