@@ -1,5 +1,6 @@
-# ORF prediction: TransDecoder plus the two homology-search tools its
-# --blast_tool switch selects.
+# ORF prediction: pyTransdecoder (pyTD, the Python port of TransDecoder), gffread
+# for the isoform sequences, and the homology-search tools pyTD runs: diamond or
+# blastp/makeblastdb, and hmmsearch/hmmpress for Pfam.
 # Used by WDL/LRAA-ORF-prediction.wdl (util/LRAA_isoforms_to_ORFs.py).
 #
 # Builds from Dockerfile.base rather than from lraa-core so that the LRAA
@@ -20,20 +21,28 @@ RUN apt-get -qq update && apt-get -qq -y install \
 
 WORKDIR /build
 
-ENV TRANSDECODER_VERSION=6.0.0
-RUN wget -q https://github.com/TransDecoder/TransDecoder/archive/TransDecoder-v${TRANSDECODER_VERSION}.tar.gz && \
-    tar xzf TransDecoder-v${TRANSDECODER_VERSION}.tar.gz && \
-    mv TransDecoder-TransDecoder-v${TRANSDECODER_VERSION} /opt/TransDecoder && \
-    cd /opt/TransDecoder && make && \
-    rm -rf /opt/TransDecoder/__testing /opt/TransDecoder/TransDecoder.wiki
+# pyTD in its own venv, so its numpy/biopython pins cannot move the packages
+# LRAA's own scripts import from the system python. Builder and runtime are the
+# same ubuntu:24.04, so the venv's /usr/bin/python3 resolves in both.
+ENV PYTRANSDECODER_VERSION=0.4.0
+RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends python3-venv && \
+    rm -rf /var/lib/apt/lists/* && \
+    python3 -m venv /opt/pytransdecoder && \
+    /opt/pytransdecoder/bin/pip install --no-cache-dir pytransdecoder==${PYTRANSDECODER_VERSION} && \
+    /opt/pytransdecoder/bin/pyTransdecoder --version
+
+ENV GFFREAD_VERSION=0.12.7
+RUN wget -q https://github.com/gpertea/gffread/releases/download/v${GFFREAD_VERSION}/gffread-${GFFREAD_VERSION}.Linux_x86_64.tar.gz && \
+    tar xzf gffread-${GFFREAD_VERSION}.Linux_x86_64.tar.gz && \
+    cp gffread-${GFFREAD_VERSION}.Linux_x86_64/gffread /opt/gffread
 
 ENV DIAMOND_VERSION=2.1.8
 RUN wget -q https://github.com/bbuchfink/diamond/releases/download/v${DIAMOND_VERSION}/diamond-linux64.tar.gz && \
     tar xzf diamond-linux64.tar.gz && \
     mv diamond /opt/diamond
 
-# TransDecoder's blastp path runs exactly these two programs
-# (TransDecoder:251,254); the rest of the 672MB release is never invoked.
+# pyTD's --blast-tool blastp path runs exactly these two programs; the rest
+# of the 672MB release is never invoked.
 ENV BLAST_VERSION=2.14.0
 RUN wget -q https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/${BLAST_VERSION}/ncbi-blast-${BLAST_VERSION}+-x64-linux.tar.gz && \
     tar xzf ncbi-blast-${BLAST_VERSION}+-x64-linux.tar.gz && \
@@ -45,16 +54,20 @@ FROM ${LRAA_BASE_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# blastp and makeblastdb link against the OpenMP runtime.
-RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends libgomp1 && \
+# blastp and makeblastdb link against the OpenMP runtime; hmmer provides the
+# hmmsearch/hmmpress pair pyTD runs for --pfam-search-db.
+RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends libgomp1 hmmer && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /opt/TransDecoder /usr/local/src/TransDecoder
+COPY --from=builder /opt/pytransdecoder /opt/pytransdecoder
+COPY --from=builder /opt/gffread /usr/local/bin/gffread
 COPY --from=builder /opt/diamond /usr/local/bin/diamond
 COPY --from=builder /opt/blast/ /usr/local/bin/
 
-ENV TRANSDECODER_DIR=/usr/local/src/TransDecoder
-ENV PATH="${TRANSDECODER_DIR}:${PATH}"
+# Only the entry point goes on PATH, not the venv's python.
+RUN ln -s /opt/pytransdecoder/bin/pyTransdecoder /usr/local/bin/pyTransdecoder && \
+    pyTransdecoder --version && gffread --version && diamond version && \
+    hmmsearch -h | head -2 && blastp -version
 
 ARG LRAA_VERSION
 ARG LRAA_CO

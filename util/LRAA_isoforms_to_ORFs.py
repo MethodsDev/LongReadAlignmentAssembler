@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+Predict ORFs (coding regions) on LRAA isoforms with pyTransdecoder (pyTD).
+
+    gffread         LRAA GTF + genome -> <prefix>.cdna.fasta (one spliced sequence per isoform)
+    pyTransdecoder  ORFs on the cDNA, optionally kept by homology (diamond/blastp, Pfam),
+                    then mapped back to the genome through the GTF (--structures)
+    bgzip/tabix     genome-coordinate BED12 of the ORFs, for IGV and region queries
+
+pyTD is the Python port of TransDecoder (github.com/TransDecoder/PyTransDecoder, PyPI
+pytransdecoder). It keeps TransDecoder's output names:
+
+    <prefix>.cdna.fasta.transdecoder.{pep,cds,gff3,bed}     transcript coordinates
+    <prefix>.cdna.fasta.transdecoder.genome.gff3            genome coordinates
+    <prefix>.cdna.fasta.transdecoder.genome.bed.gz(.tbi)    genome coordinates, indexed
+    <prefix>.cdna.fasta.transdecoder_dir/                   working files
+    <prefix>.blastp.outfmt6, <prefix>.pfam.domtblout        homology hits, when searched
+"""
+
 import os, sys
 import argparse
 import logging
@@ -20,40 +38,75 @@ logger = logging.getLogger(__name__)
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run ORF prediction pipeline with Pipeliner. "
-        "Uses the TransDecoder v6 pipeline wrapper and optionally performs "
-        "homology search during ORF prediction."
+        description="Predict ORFs on LRAA isoforms with pyTransdecoder (pyTD), "
+        "optionally keeping ORFs with homology support, and map them to the genome.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--genome", required=True, help="Genome fasta file")
-    parser.add_argument("--gtf", required=True, help="Input GTF file")
+    parser.add_argument("--gtf", required=True, help="Input GTF file (LRAA isoforms)")
     parser.add_argument("--output_prefix", required=True, help="Prefix for outputs")
     parser.add_argument(
-        "--td_dir", required=True, help="Path to TransDecoder executables"
+        "--pytd_exe",
+        default="pyTransdecoder",
+        help="pyTransdecoder executable (name on PATH or full path)",
+    )
+    parser.add_argument(
+        "-m",
+        "--min_prot_length",
+        type=int,
+        default=50,
+        help="minimum protein length (aa) to be considered",
     )
     parser.add_argument(
         "--complete_orfs_only",
         action="store_true",
         default=False,
-        help="require complete ORFs starting with Met",
+        help="require complete ORFs (start and stop codon)",
+    )
+    parser.add_argument(
+        "--retain_multiple_orfs",
+        action="store_true",
+        default=False,
+        help="report every non-overlapping ORF that passes selection "
+        "(default: the single best ORF per transcript)",
     )
     parser.add_argument(
         "--single_best_only",
         action="store_true",
         default=False,
-        help="single best orf per transcript only",
+        help=argparse.SUPPRESS,  # pyTD's default; accepted for older callers
     )
     parser.add_argument(
         "--no_refine_starts",
         action="store_true",
         default=False,
-        help="Disable TransDecoder v6 start-codon refinement.",
+        help="skip start-codon refinement",
     )
-
     parser.add_argument(
-        "-m",
-        "--min_prot_length",
-        default=100,
-        help="minimum protein length to be considered",
+        "--both_strands",
+        action="store_true",
+        default=False,
+        help="also search the reverse complement of each isoform. "
+        "By default only the isoform's own strand is searched (pyTD -S), "
+        "since LRAA isoforms are stranded.",
+    )
+    parser.add_argument(
+        "--max_qvalue",
+        type=float,
+        default=0.05,
+        help="keep ORFs without homology support whose target-decoy q-value is <= this",
+    )
+    parser.add_argument(
+        "--preset",
+        default=None,
+        help="use a bundled pyTD coding/start model (e.g. mammal) instead of training "
+        "on the input; pyTD recommends one for fewer than ~1,000 transcripts",
+    )
+    parser.add_argument(
+        "--cpu",
+        type=int,
+        default=1,
+        help="pyTD worker processes for ORF scoring (results do not depend on it)",
     )
 
     parser.add_argument(
@@ -62,35 +115,26 @@ def main():
         dest="blast_search_pep",
         type=str,
         default=None,
-        help="Protein FASTA file for TransDecoder v6 homology search. "
-        "TransDecoder now builds the search database automatically.",
+        help="Protein FASTA for the homology search; ORFs with a hit are kept "
+        "regardless of the q-value, and hits assist start refinement. "
+        "The search database is built automatically.",
     )
-
     parser.add_argument(
         "--blast_evalue",
         "--blastp_evalue",
         dest="blast_evalue",
         type=float,
         default=1e-5,
-        help="E-value threshold for blastp/diamond search (default: 1e-5)",
+        help="E-value threshold for blastp/diamond search",
     )
-
-    parser.add_argument(
-        "--blastp_max_target_seqs",
-        type=int,
-        default=1,
-        help=argparse.SUPPRESS,
-    )
-
     parser.add_argument(
         "--blast_threads",
         "--blastp_num_threads",
         dest="blast_threads",
         type=int,
         default=1,
-        help="Number of threads for blastp/diamond (default: 1)",
+        help="Number of threads for blastp/diamond",
     )
-
     parser.add_argument(
         "--blast_tool",
         "--search_method",
@@ -98,62 +142,32 @@ def main():
         type=str,
         choices=["diamond", "blastp"],
         default="diamond",
-        help="Homology search method to use: diamond (default, faster) or blastp (slower, NCBI blast+)",
+        help="Homology search tool: diamond (faster) or blastp (NCBI blast+)",
     )
-
     parser.add_argument(
         "--pfam_search_db",
         "--pfam-search-db",
         dest="pfam_search_db",
         type=str,
         default=None,
-        help="Pfam HMM database for TransDecoder v6 hmmsearch-based ORF retention.",
+        help="Pfam HMM database; ORFs with a Pfam domain are kept (hmmsearch; "
+        "hmmpress is run if needed)",
+    )
+
+    # TransDecoder v6 options, no longer used
+    parser.add_argument("--td_dir", default=None, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--blastp_max_target_seqs", type=int, default=1, help=argparse.SUPPRESS
     )
 
     args = parser.parse_args()
 
-    utildir = args.td_dir + "/util"
-    transdecoder_exe = os.path.join(args.td_dir, "TransDecoder")
-
-    pipeliner = Pipeliner("__chckpts")
-
-    if not os.path.exists(transdecoder_exe):
-        raise FileNotFoundError(
-            f"TransDecoder v6 wrapper not found at expected path: {transdecoder_exe}"
-        )
-
-    if args.blastp_max_target_seqs != 1:
+    if args.td_dir:
         logger.warning(
-            "--blastp_max_target_seqs=%s requested, but TransDecoder v6 uses the "
-            "single top target internally; proceeding with 1",
-            args.blastp_max_target_seqs,
+            "--td_dir is ignored: ORFs are predicted with pyTransdecoder (%s)",
+            args.pytd_exe,
         )
 
-    # Step 1: run the full TransDecoder v6 pipeline wrapper
-    cmd_parts = [
-        shlex.quote(transdecoder_exe),
-        "--genome",
-        shlex.quote(args.genome),
-        "--gtf",
-        shlex.quote(args.gtf),
-        "-t",
-        shlex.quote(f"{args.output_prefix}.cdna.fasta"),
-        "-O",
-        shlex.quote("."),
-        "-S",
-        "-m",
-        shlex.quote(str(args.min_prot_length)),
-    ]
-
-    if args.no_refine_starts:
-        cmd_parts.append("--no_refine_starts")
-
-    if args.complete_orfs_only:
-        cmd_parts.append("--complete_orfs_only")
-    if args.single_best_only:
-        cmd_parts.append("--single_best_only")
-
-    blastp_outfile = None
     if args.blast_search_pep:
         if not os.path.exists(args.blast_search_pep):
             raise FileNotFoundError(
@@ -161,95 +175,76 @@ def main():
             )
         if args.blast_search_pep.endswith(".dmnd"):
             raise ValueError(
-                "TransDecoder v6 expects --blast_search_pep to reference a protein FASTA, "
-                "not a prebuilt Diamond database (*.dmnd)."
+                "--blast_search_pep takes a protein FASTA, not a prebuilt Diamond database (*.dmnd)."
             )
-
-        blastp_outfile = f"{args.output_prefix}.blastp.outfmt6"
-        cmd_parts.extend(
-            [
-                "--blast_search_pep",
-                shlex.quote(args.blast_search_pep),
-                "--blast_tool",
-                shlex.quote(args.blast_tool),
-                "--blast_evalue",
-                shlex.quote(str(args.blast_evalue)),
-                "--blast_threads",
-                shlex.quote(str(args.blast_threads)),
-            ]
+    if args.pfam_search_db and not os.path.exists(args.pfam_search_db):
+        raise FileNotFoundError(
+            f"Pfam HMM database for ORF retention not found: {args.pfam_search_db}"
         )
 
-    pfam_outfile = None
+    prefix = args.output_prefix
+    cdna = f"{prefix}.cdna.fasta"
+    td_dir = f"{cdna}.transdecoder_dir"
+
+    pipeliner = Pipeliner("__chckpts")
+
+    # Step 1: one spliced, strand-oriented sequence per isoform, named by transcript_id
+    cmd = " ".join(
+        ["gffread", "-w", shlex.quote(cdna), "-g", shlex.quote(args.genome), shlex.quote(args.gtf)]
+    )
+    pipeliner.add_commands([Command(cmd, "gffread_cdna.ok")])
+
+    # Step 2: pyTD, with the GTF as the structures that map ORFs to the genome
+    cmd_parts = [
+        shlex.quote(args.pytd_exe),
+        "-t", shlex.quote(cdna),
+        "--structures", shlex.quote(args.gtf),
+        "-O", ".",
+        "-m", str(args.min_prot_length),
+        "--max-qvalue", str(args.max_qvalue),
+        "--cpu", str(args.cpu),
+    ]
+    if not args.both_strands:
+        cmd_parts.append("-S")
+    if args.complete_orfs_only:
+        cmd_parts.append("--complete-orfs-only")
+    if args.retain_multiple_orfs:
+        cmd_parts.append("--retain-multiple-orfs")
+    if args.no_refine_starts:
+        cmd_parts.append("--no-refine-starts")
+    if args.preset:
+        cmd_parts.extend(["--preset", shlex.quote(args.preset)])
+    if args.blast_search_pep:
+        cmd_parts.extend(
+            [
+                "--blast-search-pep", shlex.quote(args.blast_search_pep),
+                "--blast-tool", shlex.quote(args.blast_tool),
+                "--blast-evalue", str(args.blast_evalue),
+                "--blast-threads", str(args.blast_threads),
+            ]
+        )
     if args.pfam_search_db:
-        if not os.path.exists(args.pfam_search_db):
-            raise FileNotFoundError(
-                f"Pfam HMM database for ORF retention not found: {args.pfam_search_db}"
-            )
+        cmd_parts.extend(["--pfam-search-db", shlex.quote(args.pfam_search_db)])
 
-        pfam_outfile = f"{args.output_prefix}.pfam.domtblout"
-        cmd_parts.extend(
-            [
-                "--pfam-search-db",
-                shlex.quote(args.pfam_search_db),
-            ]
-        )
+    pipeliner.add_commands([Command(" ".join(cmd_parts), "pytransdecoder.ok")])
 
-    cmd = " ".join(cmd_parts)
-    pipeliner.add_commands([Command(cmd, "transdecoder_pipeline.ok")])
-
-    # Step 2: keep blast output filename stable for downstream consumers
-    if blastp_outfile:
-        td_blastp_outfile = (
-            f"{args.output_prefix}.cdna.fasta.transdecoder_dir/blastp.outfmt6"
-        )
-        cmd = f"cp {shlex.quote(td_blastp_outfile)} {shlex.quote(blastp_outfile)}"
+    # Step 3: homology hits under stable names for downstream consumers
+    if args.blast_search_pep:
+        cmd = f"cp {shlex.quote(td_dir + '/blastp.outfmt6')} {shlex.quote(prefix + '.blastp.outfmt6')}"
         pipeliner.add_commands([Command(cmd, "copy_blastp_output.ok")])
-
-    if pfam_outfile:
-        td_pfam_outfile = f"{args.output_prefix}.cdna.fasta.transdecoder_dir/pfam.domtblout"
-        cmd = f"cp {shlex.quote(td_pfam_outfile)} {shlex.quote(pfam_outfile)}"
+    if args.pfam_search_db:
+        cmd = f"cp {shlex.quote(td_dir + '/pfam.domtblout')} {shlex.quote(prefix + '.pfam.domtblout')}"
         pipeliner.add_commands([Command(cmd, "copy_pfam_output.ok")])
 
-    # Step 3a: gtf to bed
+    # Step 4: sort, bgzip and index the genome-coordinate BED12 that pyTD writes
+    genome_bed = f"{cdna}.transdecoder.genome.bed"
     cmd = (
-        f"{utildir}/gtf_to_bed.pl {args.gtf} "
-        f"| sort -k1,1 -k2,2g -k3,3g > {args.output_prefix}.input_converted.bed"
-    )
-    pipeliner.add_commands([Command(cmd, "gtf_to_bed.ok")])
-
-    # Step 3b: bgzip + tabix gtf bed
-    cmd = (
-        f"bgzip -f {args.output_prefix}.input_converted.bed && "
-        f"tabix -f {args.output_prefix}.input_converted.bed.gz"
-    )
-    pipeliner.add_commands([Command(cmd, "index_input_bed.ok")])
-
-    # Step 3c: transcript-coordinate gff3 to bed
-    cmd = (
-        f"{utildir}/gff3_file_to_bed.pl "
-        f"{args.output_prefix}.cdna.fasta.transdecoder.gff3 "
-        f"| sort -k1,1 -k2,2g -k3,3g "
-        f"> {args.output_prefix}.cdna.fasta.transdecoder.bed"
-    )
-    pipeliner.add_commands([Command(cmd, "transdecoder_gff3_to_bed.ok")])
-
-    # Step 3d: genome-based gff3 to bed
-    cmd = (
-        f"{utildir}/gff3_file_to_bed.pl "
-        f"{args.output_prefix}.cdna.fasta.transdecoder.genome.gff3 "
-        f"| sort -k1,1 -k2,2g -k3,3g "
-        f"> {args.output_prefix}.cdna.fasta.transdecoder.genome.bed"
-    )
-    pipeliner.add_commands([Command(cmd, "gff3_to_bed.ok")])
-
-    # Step 3e: bgzip + tabix genome bed
-    cmd = (
-        f"bgzip -f {args.output_prefix}.cdna.fasta.transdecoder.genome.bed && "
-        f"tabix -f {args.output_prefix}.cdna.fasta.transdecoder.genome.bed.gz"
+        f"LC_ALL=C sort -k1,1 -k2,2n -k3,3n -o {shlex.quote(genome_bed)} {shlex.quote(genome_bed)} && "
+        f"bgzip -f {shlex.quote(genome_bed)} && "
+        f"tabix -f -p bed {shlex.quote(genome_bed + '.gz')}"
     )
     pipeliner.add_commands([Command(cmd, "index_genome_bed.ok")])
 
-    # Run all steps
     pipeliner.run()
 
 
