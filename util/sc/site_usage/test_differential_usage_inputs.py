@@ -3,6 +3,7 @@
 - cell_clusters.py: header lines, string cluster labels, and the errors that replace silently
   dropped cells;
 - select_showcase_events.py: a site kind (or both) with no candidate events;
+- feature_counts_from_sparse_matrix.py: the splice-pattern gtf with SYMBOL^hash or bare hash ids;
 - site_events_to_isoforms.py: splicing classes from isoforms, and the event tie-back.
 """
 
@@ -22,6 +23,7 @@ sys.path.insert(0, HERE)
 
 import cell_clusters as cc  # noqa: E402
 import site_events_to_isoforms as sei  # noqa: E402
+from feature_counts_from_sparse_matrix import parse_sp_gtf, sp_gtf_lookup  # noqa: E402
 from site_counts_from_lraa_support import parse_cell_clusters  # noqa: E402
 
 
@@ -70,6 +72,11 @@ def test_bad_cluster_files_fail_loudly(tmp_path, text, msg):
     f = _write(tmp_path / "c.tsv", text)
     with pytest.raises(SystemExit, match=msg):
         cc.read_cell_clusters(f)
+
+
+def test_cluster_sort_order():
+    labels = ["C10", "C2", "b", "B", "3", "12", "C0", "Cluster_7"]
+    assert sorted(labels, key=cc.cluster_sort_key) == ["3", "Cluster_7", "12", "B", "C0", "C2", "C10", "b"]
 
 
 def test_quant_member_cluster_and_check():
@@ -129,6 +136,19 @@ def test_showcase_when_size_filters_leave_no_events(tmp_path):
     row = ["G|chr1|+", "G", "Cluster_A1", "Cluster_B2", "TSS:s1", "TSS:s2", 0.5, 100, 100, 0.8, 0.8, "reciprocal", True]
     out = _run_showcase(tmp_path, _showcase_inputs(tmp_path, [row], []))
     assert len(out.read_text().splitlines()) == 1
+
+
+## ---- splice-pattern gtf ids
+
+
+def test_sp_gtf_symbol_or_bare_hash_ids(tmp_path):
+    attrs = 'TSS_sites "100,150"; TSS_site_support "3,9"; PolyA "True";'
+    line = 'chr1\tLRAA\ttranscript\t100\t900\t.\t+\t.\ttranscript_id "{}"; {}\n'
+    sym = parse_sp_gtf(_write(tmp_path / "s.gtf", line.format("GENE1^abc123", attrs)))
+    bare = parse_sp_gtf(_write(tmp_path / "b.gtf", line.format("abc123", attrs)))
+    assert sym["GENE1^abc123"] == ("chr1", "+", 150, 900)
+    assert sp_gtf_lookup(bare, "GENE1^abc123") == sp_gtf_lookup(sym, "GENE1^abc123") == ("chr1", "+", 150, 900)
+    assert sp_gtf_lookup(sym, "GENE1^zzz") is None
 
 
 ## ---- site events -> isoforms
