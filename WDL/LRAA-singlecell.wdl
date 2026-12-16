@@ -446,7 +446,9 @@ workflow LRAA_singlecell_wf {
     # alignments LRAA discards, built by util/build_rdna_mask_bed.py with LRAA's own code and default
     # settings on the whole genome. The differential site-usage utilities (util/sc/site_usage/,
     # docs/single_cell_differential_usage.md) take it as --rdna_mask_bed. Costs one small task (minimap2,
-    # about 1.5 min and 14 GB for GRCh38); set false to skip it.
+    # about 1.5 min and 14 GB for GRCh38); set false to skip it. Default settings only: a run whose
+    # config_update changes the rdna_mask_* keys masks differently. With an image older than v0.54.0
+    # the output is left empty.
     Boolean emit_rdna_mask_bed = true
 
     # Cell clusters with fewer cells get no cluster-guided isoform discovery of their
@@ -1163,10 +1165,16 @@ task build_rdna_mask_bed {
     Int disk_size = ceil(size(genome, "GiB") * 3) + 20
     command <<<
         set -euo pipefail
+        # An image older than LRAA v0.54.0 has no build_rdna_mask_bed.py: emit no mask rather than
+        # fail the workflow.
+        if ! command -v build_rdna_mask_bed.py > /dev/null; then
+            echo "build_rdna_mask_bed.py not in this image (LRAA < v0.54.0): no rdna_mask_bed output" >&2
+            exit 0
+        fi
         build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu}
     >>>
     output {
-        File rdna_mask_bed = "rdna_mask.bed"
+        File? rdna_mask_bed = "rdna_mask.bed"
     }
     runtime {
         docker: docker
