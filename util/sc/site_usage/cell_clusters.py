@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """The cell-cluster file of the single-cell differential site usage workflow
-(docs/single_cell_site_usage.md: util/sc/site_read_support_to_sparse_matrix.py and the
+(docs/single_cell_differential_usage.md: util/sc/site_read_support_to_sparse_matrix.py and the
 util/sc/site_usage/ scripts it names), read one way everywhere.
 
 Format: one cell per line, cell barcode <TAB> cluster label. The label may be a number (Seurat
@@ -18,7 +18,8 @@ Seurat cluster numbers). Every other line must hold exactly two fields: the work
 (partition_bam_by_cell_cluster.py) skips other lines, so they would hold cells it never put in a
 cluster. Problems stop the run with the line number instead of dropping cells silently.
 
-Clusters sort numerically when their labels are integers, then by name.
+Clusters sort numerically when their labels are integers, then by name with digit runs compared
+as numbers (C2 before C10), byte order otherwise (site_usage_dexseq.R sorts the same way).
 """
 
 import re
@@ -95,10 +96,16 @@ def cluster_label(name):
     return name[len(PREFIX):] if name.startswith(PREFIX) else name
 
 
+def natural_name(lab):
+    """digit runs zero-padded to 20 places, so that names sort with their numbers in numeric order"""
+    return re.sub(r"\d+", lambda m: m.group(0).zfill(20), lab)
+
+
 def cluster_sort_key(x):
-    """numeric labels first, in numeric order, then the rest by name; accepts Cluster_<label> or labels"""
+    """numeric labels first, in numeric order, then the rest by name (digit runs as numbers: C2 before
+    C10); accepts Cluster_<label> or labels"""
     lab = cluster_label(x)
-    return (0, int(lab), "") if _is_int(lab) else (1, 0, lab)
+    return (0, int(lab), "") if _is_int(lab) else (1, 0, natural_name(lab).encode())
 
 
 def read_named_cell_clusters(path):

@@ -108,11 +108,17 @@ cluster_sizes <- cells[, .N, by=cluster]
 keep_clusters <- cluster_sizes[N >= args$min_cluster_cells, cluster]
 cells <- cells[cluster %in% keep_clusters]
 clusters <- cells[, unique(cluster)]
-# numeric cluster labels in numeric order, then named ones by name (as util/sc/site_usage/cell_clusters.py);
-# the order sets the dealing of cells into pseudo-replicates and the orientation of the pairwise contrasts
+# numeric cluster labels in numeric order, then named ones by name with digit runs compared as numbers
+# (C2 before C10) and byte order otherwise, as util/sc/site_usage/cell_clusters.py sorts them; the order
+# sets the dealing of cells into pseudo-replicates and the orientation of the pairwise contrasts
 cluster_lab <- sub("^Cluster_", "", clusters)
 cluster_num <- ifelse(grepl("^-?[0-9]+$", cluster_lab), suppressWarnings(as.numeric(cluster_lab)), NA_real_)
-clusters <- clusters[order(is.na(cluster_num), cluster_num, cluster_lab)]
+natural_name <- function(x) {
+    m <- gregexpr("[0-9]+", x)
+    regmatches(x, m) <- lapply(regmatches(x, m), function(d) paste0(strrep("0", pmax(0, 20 - nchar(d))), d))
+    x
+}
+clusters <- clusters[order(is.na(cluster_num), cluster_num, natural_name(cluster_lab), method = "radix")]
 msg("%s: %d competing sites, %d cells in %d clusters", args$kind, nrow(sites), nrow(cells), length(clusters))
 
 counts <- counts[sites$site_id, cells$barcode]
