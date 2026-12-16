@@ -16,6 +16,10 @@ workflow LRAA_ORF_prediction_wf {
         String? preset                      # e.g. "mammal"; for fewer than ~1,000 isoforms
         Int cpu = 4
 
+        # TransDecoder-era input, accepted so existing configs still validate; ignored
+        # (one ORF per isoform is the default; set retain_multiple_orfs for more)
+        Boolean? single_best_only  # !UnusedDeclaration
+
         # Optional homology retention: ORFs with a hit are kept regardless of the q-value
         File? blast_search_pep
         Float blast_evalue = 0.00001

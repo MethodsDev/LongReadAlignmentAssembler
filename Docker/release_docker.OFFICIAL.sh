@@ -229,7 +229,7 @@ build_image() {
 
 # 'lraa' is an alias for 'lraa-core', not a separate build.  Every pull off the
 # plain name costs us egress, so the plain name has to be the smallest image
-# that can run an assembly, not the one carrying R and TransDecoder.
+# that can run an assembly, not the one carrying R and the ORF tools.
 alias_core() {
     local tag=$1
 

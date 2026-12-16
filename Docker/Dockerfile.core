@@ -1,5 +1,5 @@
 # Barebones LRAA: isoform discovery, quantification, and every WDL task that
-# only shuffles LRAA outputs around.  No R, no Seurat, no TransDecoder, no
+# only shuffles LRAA outputs around.  No R, no Seurat, no pyTransdecoder, no
 # BLAST/Diamond; those live in lraa-sc and lraa-orf, which build from the same
 # base rather than from this image.
 #

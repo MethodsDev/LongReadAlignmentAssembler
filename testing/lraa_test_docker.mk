@@ -36,7 +36,7 @@ LRAA_TEST_DOCKER_ORF ?= $(LRAA_TEST_REGISTRY)/lraa-orf:$(LRAA_TEST_TAG)
 #   LRAA-ORF-prediction.wdl                     $(LRAA_WDL_DOCKER_ORF)
 #
 # -- rather than pointing everything at core, which would run the single-cell
-# tasks in an image without R and the ORF tasks in one without TransDecoder.
+# tasks in an image without R and the ORF tasks in one without pyTransdecoder.
 LRAA_WDL_DOCKER = docker=$(LRAA_TEST_DOCKER)
 LRAA_WDL_DOCKER_SC = docker_sc=$(LRAA_TEST_DOCKER_SC)
 LRAA_WDL_DOCKER_CORE_SC = $(LRAA_WDL_DOCKER) $(LRAA_WDL_DOCKER_SC)

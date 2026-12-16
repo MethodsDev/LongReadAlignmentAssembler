@@ -6,7 +6,8 @@ Unreleased
   protein length 50, target-decoy q-value 0.05, one ORF per isoform, start refinement on. New
   options --max_qvalue, --retain_multiple_orfs, --both_strands, --preset and --cpu (WDL inputs of
   the same names); --td_dir and --single_best_only are accepted and ignored. WDL output names
-  are unchanged.
+  are unchanged. The WDL defaults change with it: they were minimum length 100, every ORF per
+  isoform and no start refinement; the WDL input single_best_only is accepted and ignored.
 
 v0.54.0
 

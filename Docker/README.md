@@ -18,7 +18,7 @@ Registry: `us-central1-docker.pkg.dev/methods-dev-lab/lraa/`
 
 We pay egress on every pull, so the plain `lraa` name has to be the cheapest
 thing that can run an assembly. Someone who pulls it to assemble isoforms gets
-422 MB instead of the 3.95 GB of R and TransDecoder they will never invoke.
+422 MB instead of the 3.95 GB of R and ORF tools they will never invoke.
 `docker tag` gives the two names one digest, so the alias costs no extra
 storage and no extra build.
 
