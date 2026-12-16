@@ -28,6 +28,7 @@ testing/single_cells/sc_site_usage/**
 !testing/single_cells/sc_site_usage/README.md
 !testing/single_cells/sc_site_usage/check_results.py
 !testing/single_cells/sc_site_usage/check_string_labels.py
+!testing/single_cells/sc_site_usage/make_splice_pattern_inputs.py
 !testing/single_cells/sc_site_usage/figures.R
 !testing/single_cells/sc_site_usage/data/
 !testing/single_cells/sc_site_usage/data/*

@@ -1,11 +1,12 @@
-# Site-first differential TSS / PolyA usage across single-cell clusters: an execution
-# test on seven PBMC genes (see README.md for the walk-through and the method).
+# Differential usage across single-cell clusters, both levels: TSS / PolyA sites (site first) and
+# splice patterns. An execution test on seven PBMC genes (see README.md for the walk-through and
+# the method).
 #
-#   make test     run the whole pipeline on data/ and check the expected switches
+#   make test     run both pipelines on data/ and check the expected switches
 #   make test_string_labels
-#                 rerun it with the clusters named CT00..CT13 instead of 0..13 and check, once the
-#                 names are mapped back, that every table and call is the same (DEXSeq statistics
-#                 differ slightly; see check_string_labels.py)
+#                 rerun it with the clusters named C0..C13 instead of 0..13 and check, once the
+#                 names are mapped back, that every table and call is the same (see
+#                 check_string_labels.py)
 #   make figures  also draw the showcase events' read-track figures (R tidyverse, cowplot)
 #   make clean
 #
@@ -28,7 +29,7 @@ EVENTS     := $(foreach k,$(KINDS),$(DEX).$(k).events.tsv)
 .DELETE_ON_ERROR:
 .SECONDARY:
 
-test: read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv
+test: read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv $(DEX).SplicePattern.events.isoforms.tsv
 	python3 check_results.py --prefix $(P)
 
 # 1. site table: LRAA's sites, assigned to genes
@@ -87,7 +88,53 @@ read_tracks/manifest.tsv: read_tracks/events.tsv $(UTIL)/build_site_event_read_t
 		--cluster_quant_tar $(D)/cluster_quant.tar.gz --tracking $(D)/tracking.tsv.gz --bam $(D)/reads.bam \
 		--cell_clusters $(D)/cell_clusters.tsv --max_reads 30 --outdir read_tracks
 
-# the same pipeline with string cluster labels (CT00..CT13: they sort as 0..13 do, so the cells are dealt
+## ---- splice-pattern level
+
+# the workflow's inputs for it, made as the workflow makes them (make_splice_pattern_inputs.py):
+# the cells x splice patterns matrix with gene symbols (incl_gene_symbols_splice_pattern_sparse_tar_gz)
+# and the models collapsed by splice pattern before gene symbols are added (final_splice_pattern_collapsed_gtf,
+# bare hash ids)
+SP_TGZ := $(P).withGeneSymbols.splice_pattern-sparseM.tar.gz
+SP_GTF := $(P).splice_pattern_collapsed.gtf
+
+$(SP_TGZ): $(D)/tracking.tsv.gz $(D)/gene_trans_map.tsv
+	rm -rf sp_build && mkdir -p sp_build
+	python3 $(LRAA_HOME)/util/sc/singlecell_tracking_to_sparse_matrix.py --tracking $(D)/tracking.tsv.gz \
+		--output_prefix sp_build/$(P) > sp_build/build.log 2>&1
+	python3 make_splice_pattern_inputs.py --symbols "sp_build/$(P)^splice_pattern-sparseM" $(D)/gene_trans_map.tsv $@
+
+# (the collapse also writes site beds; they go to sp_build/, not over the test's own data/ beds)
+$(SP_GTF): $(D)/models.gtf
+	mkdir -p sp_build
+	python3 make_splice_pattern_inputs.py --plain_gtf $(D)/models.gtf sp_build/models.plain.gtf
+	python3 $(LRAA_HOME)/util/collapse_LRAA_GTF_by_splice_pattern.py --gtf sp_build/models.plain.gtf --output_gtf $@ \
+		--TSS_bed sp_build/collapsed.TSS.bed --PolyA_bed sp_build/collapsed.PolyA.bed > sp_build/collapse.log 2>&1
+
+# 1. per-cell counts per splice pattern (the page's commands)
+$(P).SplicePattern.features.tsv: $(SP_TGZ) $(SP_GTF) $(UTIL)/feature_counts_from_sparse_matrix.py
+	rm -rf sp_matrix && mkdir -p sp_matrix && tar xzf $(SP_TGZ) -C sp_matrix --strip-components 1
+	python3 $(UTIL)/feature_counts_from_sparse_matrix.py --mode splice_pattern --sparseM_dir sp_matrix \
+		--gene_transcript_splicehash $(D)/gene_trans_map.tsv --cell_clusters $(D)/cell_clusters.tsv --sp_gtf $(SP_GTF) \
+		--output_prefix $(P).SplicePattern
+
+# 2. DEXSeq on pseudo-replicates
+$(DEX).SplicePattern.genes.tsv: $(P).SplicePattern.features.tsv $(UTIL)/site_usage_dexseq.R
+	Rscript $(UTIL)/site_usage_dexseq.R --counts_prefix $(P).SplicePattern --sites $< \
+		--kind SplicePattern --cores $(CPU) --output_prefix $(DEX) 2>&1 | grep -v "converting counts to integer mode" | tee dexseq.SplicePattern.log
+	test -s $(DEX).SplicePattern.pairwise.tsv.gz
+
+# 3. switch events
+$(DEX).SplicePattern.events.tsv: $(DEX).SplicePattern.genes.tsv $(UTIL)/annotate_feature_usage_events.py
+	python3 $(UTIL)/annotate_feature_usage_events.py --dexseq_prefix $(DEX) --kind SplicePattern \
+		--features $(P).SplicePattern.features.tsv --library $(P).SplicePattern.cluster_library.tsv \
+		--cluster_quant_tar $(D)/cluster_quant.tar.gz --output $@
+
+# 4. the isoforms that carry each pattern (the page uses the pooled --quant)
+$(DEX).SplicePattern.events.isoforms.tsv: $(DEX).SplicePattern.events.tsv $(UTIL)/splice_pattern_events_to_isoforms.py
+	python3 $(UTIL)/splice_pattern_events_to_isoforms.py --events $< --features $(P).SplicePattern.features.tsv \
+		--cluster_quant_tar $(D)/cluster_quant.tar.gz --gtf $(D)/models.gtf --output $@
+
+# the same pipeline with string cluster labels (C0..C13: they sort as 0..13 do, so the cells are dealt
 # into the same pseudo-replicates and the same calls must come out)
 STR := string_labels
 test_string_labels: test
@@ -95,7 +142,9 @@ test_string_labels: test
 	for f in $(D)/*; do ln -s ../../$$f $(STR)/data/; done
 	rm $(STR)/data/cell_clusters.tsv $(STR)/data/cluster_quant.tar.gz
 	python3 check_string_labels.py --relabel --data $(D) --outdir $(STR)/data
-	$(MAKE) -C $(STR) -f ../Makefile LRAA_HOME=$(LRAA_HOME) CPU=$(CPU) read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv
+	cp make_splice_pattern_inputs.py $(STR)/
+	$(MAKE) -C $(STR) -f ../Makefile LRAA_HOME=$(LRAA_HOME) CPU=$(CPU) read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv \
+		$(DEX).SplicePattern.events.isoforms.tsv
 	python3 check_string_labels.py --compare --prefix $(P) --string_dir $(STR)
 
 # no WDL in this test; the target exists for testing/single_cells' loop over test dirs
@@ -106,4 +155,4 @@ figures: read_tracks/manifest.tsv
 	Rscript figures.R
 
 clean:
-	rm -rf support read_tracks read_tracks.*.pdf $(P).* dexseq.*.log make.log $(STR)
+	rm -rf support read_tracks read_tracks.*.pdf $(P).* dexseq.*.log make.log $(STR) sp_build sp_matrix

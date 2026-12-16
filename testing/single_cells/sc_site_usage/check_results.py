@@ -104,6 +104,22 @@ def main():
         check(reads.read_name.nunique() > 0 and ends.reads.sum() > 0,
               f"read tracks {r.tag}: {reads.read_name.nunique()} reads drawn, {ends.reads.sum()} read ends counted")
 
+    # splice-pattern level, from workflow-style inputs (a bare-hash collapsed gtf, symbol-prefixed matrix ids)
+    feats = pd.read_csv(f"{a.prefix}.SplicePattern.features.tsv", sep="\t")
+    comp = feats[feats.competing]
+    check(len(comp) > 0 and comp.in_sp_gtf.all(),
+          f"SplicePattern: all {len(comp)} tested patterns found in the bare-hash collapsed gtf")
+    sp = pd.read_csv(f"{dex}.SplicePattern.events.isoforms.tsv", sep="\t", keep_default_na=False)
+    hc = sp[sp.high_confidence.astype(str) == "True"]
+    for gene, pair, col, what in (("AIF1|chr6|+", {"Cluster_1", "Cluster_7"}, "TSS_differs", "a different first exon"),
+                                  ("ELOVL5|chr6|-", {"Cluster_1", "Cluster_3"}, "PolyA_differs", "a different last exon")):
+        hit = hc[(hc.gene_key == gene) & hc.apply(lambda r: {r.cluster_A, r.cluster_B} == pair, axis=1)]
+        check(len(hit) > 0 and (hit[col].astype(str) == "True").all(),
+              f"SplicePattern {gene} {sorted(pair)}: high-confidence switch between patterns with {what}")
+    ok = all(i and i in t.split(",") for side in ("gained", "lost")
+             for i, t in zip(sp[f"{side}_isoform"], sp[f"{side}_transcript_ids"]))
+    check(len(sp) > 0 and ok, f"SplicePattern: each of {len(sp)} events names an isoform carrying each pattern")
+
     print(f"\n{len(FAILURES)} check(s) failed" if FAILURES else "\nall checks passed")
     sys.exit(1 if FAILURES else 0)
 

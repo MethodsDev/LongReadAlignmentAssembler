@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
 
-"""String cluster labels: the test's clusters 0..13 renamed CT00..CT13 (make test_string_labels).
+"""String cluster labels: the test's clusters 0..13 renamed C0..C13 (make test_string_labels), both levels.
 
 --relabel   writes the renamed cluster file and cluster quant tarball (members
-            <prefix>.CTnn.LRAA.quant-only.quant.expr, as the workflow names them) into --outdir.
---compare   checks the string-label run against the integer run, cluster names mapped back. CTnn sort
-            as nn do, so the cells are dealt into the same pseudo-replicates and the same pairs are
+            <prefix>.C<n>.LRAA.quant-only.quant.expr, as the workflow names them) into --outdir.
+--compare   checks the string-label run against the integer run, cluster names mapped back. C<n> sort
+            as <n> do (digit runs in names sort as numbers), so the cells are dealt into the same pseudo-replicates and the same pairs are
             tested in the same orientation:
             - the counts, splicing classes, isoforms, showcase events and read tracks must be identical
-              (as sets of lines: tables sorted by cluster name list 13 before 7 but CT07 before CT13);
+              (as sets of lines: tables sorted by cluster name list 13 before 7 but C7 before C13);
             - the DEXSeq tables must have the same rows and the same calls (stable genes, seeds
               significant, pairwise padj < 0.05, events and their high_confidence). Their statistics
-              are not compared with a tolerance; the largest relative difference is printed. On
-              this test, q-values of ordinary size differ by up to about 1% and tiny p-values by
-              more. The likely cause (not tested): DEXSeq orders its 'sample' factor by the
-              pseudo-replicate names (Cluster_1.r1, Cluster_10.r1, ... vs CT01.r1, CT02.r1, ...),
-              so the design columns come in another order and the iterative fits stop at slightly
-              different points. A call near a threshold could therefore move when clusters are
-              renamed.
+              are compared without a tolerance; the largest relative difference is printed. With
+              C0..C13 they are identical: DEXSeq orders its 'sample' factor by the pseudo-replicate
+              names, and Cluster_C1.r1, Cluster_C10.r1, ... sort as Cluster_1.r1, Cluster_10.r1, ...
+              do. Names that sort otherwise (CT00..CT13, tried 2026-12-15) gave the same calls with
+              q-values up to about 1% apart.
 """
 
 import argparse
@@ -33,7 +31,7 @@ import pandas as pd
 
 
 def name(n):
-    return f"CT{int(n):02d}"
+    return f"C{int(n)}"
 
 
 def relabel(data, outdir):
@@ -51,9 +49,9 @@ def relabel(data, outdir):
 
 
 def back(text):
-    """Cluster_CTnn -> Cluster_<n>; a bare CTnn column / value -> <n>"""
-    text = re.sub(r"Cluster_CT(\d\d)", lambda m: f"Cluster_{int(m.group(1))}", text)
-    return re.sub(r"(?<![A-Za-z0-9_])CT(\d\d)(?![0-9])", lambda m: str(int(m.group(1))), text)
+    """Cluster_C<n> -> Cluster_<n>; a bare C<n> column / value -> <n>"""
+    text = re.sub(r"Cluster_C(\d+)(?![0-9])", lambda m: f"Cluster_{int(m.group(1))}", text)
+    return re.sub(r"(?<![A-Za-z0-9_^])C(\d+)(?![0-9A-Za-z])", lambda m: str(int(m.group(1))), text)
 
 
 def read(path):
@@ -107,6 +105,13 @@ def compare(prefix, sdir):
         dex += [f"{prefix}.dexseq.{k}.{x}" for x in ("genes.tsv", "sites.tsv", "pairwise.tsv.gz", "events.tsv",
                                                       "events.isoforms.tsv")]
         dex += [f"{prefix}.dexseq.{k}.seed{s}.sites.tsv.gz" for s in range(1, 6)]
+    # the splice-pattern level
+    sp = f"{prefix}.SplicePattern"
+    exact += [f"{sp}.features.tsv", f"{sp}.cluster_library.tsv", f"{sp}.site_counts.mtx.gz", f"{sp}.barcodes.tsv.gz",
+              f"{prefix}.dexseq.SplicePattern.cluster_usage.tsv.gz"]
+    dex += [f"{prefix}.dexseq.SplicePattern.{x}" for x in ("genes.tsv", "sites.tsv", "pairwise.tsv.gz", "events.tsv",
+                                                            "events.isoforms.tsv")]
+    dex += [f"{prefix}.dexseq.SplicePattern.seed{s}.sites.tsv.gz" for s in range(1, 6)]
     for t in pd.read_csv("read_tracks/manifest.tsv", sep="\t").tag:
         exact += [f"read_tracks/{t}.{x}.tsv" for x in ("reads", "ends", "totals")]
     bad = 0
@@ -118,7 +123,7 @@ def compare(prefix, sdir):
         same, why = compare_dexseq(f, sdir)
         print(("ok    " if same else "FAIL  ") + f"{f}: {why}")
         bad += not same
-    print(f"\n{bad} file(s) differ" if bad else "\nstring cluster labels: same counts, classes, isoforms and calls (DEXSeq statistics not compared with a tolerance)")
+    print(f"\n{bad} file(s) differ" if bad else "\nstring cluster labels: same counts, classes, isoforms and calls (largest DEXSeq statistic differences above)")
     sys.exit(1 if bad else 0)
 
 

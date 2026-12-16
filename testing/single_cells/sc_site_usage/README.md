@@ -1,9 +1,12 @@
-# Site-first differential TSS / PolyA usage across single-cell clusters
+# Differential usage across single-cell clusters: TSS / PolyA sites and splice patterns
 
-An execution test, and a walk-through, of LRAA's site-usage pipeline
-(`util/sc/site_usage/`): does a gene start (TSS) or end (PolyA) its transcripts at
-different sites in different cell clusters, and when it does, is that a change of
-terminus alone or a switch that comes with alternative splicing?
+An execution test, and a walk-through, of LRAA's differential usage pipelines
+(`util/sc/site_usage/`; user guide: `docs/single_cell_differential_usage.md`). The site level
+asks whether a gene starts (TSS) or ends (PolyA) its transcripts at different sites in
+different cell clusters, and when it does, whether that is a change of terminus alone or a
+switch that comes with alternative splicing. The splice-pattern level asks whether a gene
+uses its splice patterns (intron chains) in different proportions (see "Splice patterns"
+at the end).
 
 The inputs are seven genes from the PBMC PacBio Kinnex single-cell data of the LRAA
 paper (all ~9,900 clustered cells, 14 Seurat clusters), chosen for clear switches in the
@@ -22,9 +25,9 @@ full, genome-wide analysis:
 ## Running it
 
 ```
-make test          # the pipeline, then check_results.py (about 6 min with CPU=4)
+make test          # both pipelines, then check_results.py (about 8 min with CPU=4)
 make test CPU=8
-make test_string_labels   # also rerun it with clusters named CT00..CT13 and compare (same counts and calls; DEXSeq statistics differ slightly)
+make test_string_labels   # also rerun it with clusters named C0..C13 and compare every table and call
 make figures       # read-track figures for the showcase events (read_tracks.*.pdf)
 make clean
 ```
@@ -271,3 +274,25 @@ Output: `read_tracks/manifest.tsv` and per event `<tag>.reads.tsv`, `.ends.tsv`,
 `util/sc/notebook_templates/site_usage_funcs.R`): read-end density per cluster on top,
 the two isoforms (gained site blue, lost site orange), the sampled reads drawn as aligned
 below, and a zoom on the varying terminus (or one per site when they are far apart).
+
+## Splice patterns
+
+The splice-pattern level runs the guide's commands on inputs made the way the single-cell
+workflow makes them (`make_splice_pattern_inputs.py`):
+
+- the cells x splice patterns matrix, built from `data/tracking.tsv.gz` with LRAA's
+  `util/sc/singlecell_tracking_to_sparse_matrix.py`, its pattern ids given their gene symbols
+  (`SYMBOL^hash`, from `gene_trans_map.tsv`) as the workflow's gene-symbol step does
+  (`incl_gene_symbols_splice_pattern_sparse_tar_gz`);
+- the models collapsed by splice pattern with `util/collapse_LRAA_GTF_by_splice_pattern.py`
+  before gene symbols are added, so the patterns are named by their bare hash, as in the
+  workflow's `final_splice_pattern_collapsed_gtf`.
+
+Then `feature_counts_from_sparse_matrix.py --mode splice_pattern`, `site_usage_dexseq.R
+--kind SplicePattern`, `annotate_feature_usage_events.py` and
+`splice_pattern_events_to_isoforms.py` (here with `--cluster_quant_tar`). `check_results.py`
+checks that every tested pattern is found in the bare-hash gtf, that AIF1 switches between
+patterns with different first exons (clusters 1 and 7) and ELOVL5 (minus strand) between
+patterns with different last exons (clusters 1 and 3), both high confidence, and that every
+event names an isoform carrying each pattern.
+
