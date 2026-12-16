@@ -1,9 +1,8 @@
 # Differential Isoform Usage Testing Methods
 
-> This page describes the older chi-square test. For differential TSS / PolyA site usage
-> between cell clusters (DEXSeq on pseudo-replicates, with each switch related to the isoforms
-> that carry its sites), see
-> [single_cell_site_usage.md](single_cell_site_usage.md) and
+> This page describes the older chi-square test. The differential usage workflow of LRAA
+> v0.54.0 (DEXSeq on pseudo-replicates, for splice patterns and for TSS / PolyA sites) is in
+> [single_cell_differential_usage.md](single_cell_differential_usage.md) and
 > [differential_site_usage_methods.md](differential_site_usage_methods.md).
 
 ## Overview
@@ -21,11 +20,6 @@ https://www.nature.com/articles/s41467-020-20343-5). We incorporated extensions 
 reciprocal delta-π testing to identify symmetric isoform switches, cell detection fraction
 filtering to ensure isoforms are broadly expressed within clusters, and additional quality
 control criteria for read depth and effect size thresholds.
-
-See also [differential_site_usage_methods.md](differential_site_usage_methods.md): a
-site-first test of alternative TSS / PolyA usage from the reads' own 5' and 3' ends at
-LRAA's sites, which avoids relying on how the EM apportions reads shared by isoforms that
-differ only at a terminus.
 
 ## Pseudobulk Aggregation
 

@@ -10,16 +10,11 @@ terminus alone (the same transcript structure starting or ending elsewhere) or a
 that comes with alternative splicing (a different first or last exon, an intronic PolyA,
 a different internal splice).
 
-It complements the isoform-level differential usage test
-([differential_isoform_usage_methods.md](differential_isoform_usage_methods.md)). That test
-compares isoform fractions from LRAA's EM quantification; for isoforms that differ only at
-a terminus, the EM apportions reads compatible with both, and a significant shift can rest
-on that apportioning rather than on reads that reach either terminus. Here the evidence is
-the reads' own 5' and 3' ends at LRAA's sites, and isoforms are brought in only afterwards,
-to describe and illustrate each switch.
+The evidence is the reads' own 5' and 3' ends at LRAA's sites; isoforms are brought in
+afterwards, to describe and illustrate each switch.
 
 How to run it, step by step, with the inputs named by their workflow outputs:
-[single_cell_site_usage.md](single_cell_site_usage.md). This page describes
+[single_cell_differential_usage.md](single_cell_differential_usage.md). This page describes
 what each step does and why.
 
 Code: `util/sc/site_usage/`, `util/sc/site_read_support_to_sparse_matrix.py`,
@@ -160,8 +155,9 @@ a reimplementation):
    corroborate it, as LRAA does. The check reads the genome (`--genome`); without it every
    read keeps its aligned strand, which is fine for oriented reads (the PBMC Kinnex reads
    are all `ts:A:+`) but not for unstranded cDNA. Reads overlapping LRAA's rDNA mask
-   (`--rdna_mask_bed`, the bed LRAA builds for the genome; `util/build_rdna_mask_bed.py`
-   builds it with LRAA's code and settings) are discarded, as LRAA discards them.
+   (`--rdna_mask_bed`, the bed LRAA builds for the genome: the single-cell workflow's
+   `rdna_mask_bed` output, or the same mask built with LRAA's code and settings by
+   `util/build_rdna_mask_bed.py`) are discarded, as LRAA discards them.
 3. **Where its ends are:** as LRAA places them (`Pretty_alignment`): a soft-clipped polyA
    tail at the 3' end (>= 7 bases, mostly A) and untemplated G's at the 5' end (up to 3,
    or a run of >= 3 next to the alignment: reverse transcriptase's mark of the cap) are
