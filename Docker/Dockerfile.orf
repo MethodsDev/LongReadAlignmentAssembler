@@ -66,6 +66,11 @@ COPY --from=builder /opt/gffread /usr/local/bin/gffread
 COPY --from=builder /opt/diamond /usr/local/bin/diamond
 COPY --from=builder /opt/blast/ /usr/local/bin/
 
+# Kept for WDLs released before the pyTD switch, which pass
+# --td_dir ${TRANSDECODER_DIR}: the wrapper accepts and ignores it, but an unset
+# variable would leave --td_dir without its value.
+ENV TRANSDECODER_DIR=/opt/pytransdecoder
+
 # Only the entry point goes on PATH, not the venv's python.
 RUN ln -s /opt/pytransdecoder/bin/pyTransdecoder /usr/local/bin/pyTransdecoder && \
     pyTransdecoder --version && gffread --version && diamond version && \
