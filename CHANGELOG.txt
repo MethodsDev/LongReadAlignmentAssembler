@@ -1,14 +1,3 @@
-Unreleased
-
-- ORF prediction (util/LRAA_isoforms_to_ORFs.py, WDL/LRAA-ORF-prediction.wdl, image lraa-orf) runs
-  pyTransdecoder (pyTD, PyPI pytransdecoder 0.4.0) in place of TransDecoder v6. ORFs are searched
-  on the isoform's own strand only (--both_strands to search both). Defaults follow pyTD: minimum
-  protein length 50, target-decoy q-value 0.05, one ORF per isoform, start refinement on. New
-  options --max_qvalue, --retain_multiple_orfs, --both_strands, --preset and --cpu (WDL inputs of
-  the same names); --td_dir and --single_best_only are accepted and ignored. WDL output names
-  are unchanged. The WDL defaults change with it: they were minimum length 100, every ORF per
-  isoform and no start refinement; the WDL input single_best_only is accepted and ignored.
-
 v0.54.0
 
 Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only
@@ -40,6 +29,14 @@ runs are unchanged.
 
 Also in this version:
 
+- ORF prediction (util/LRAA_isoforms_to_ORFs.py, WDL/LRAA-ORF-prediction.wdl, image lraa-orf) runs
+  pyTransdecoder (pyTD, PyPI pytransdecoder 0.4.0) in place of TransDecoder v6. ORFs are searched
+  on the isoform's own strand only (--both_strands to search both). Defaults follow pyTD: minimum
+  protein length 50, target-decoy q-value 0.05, one ORF per isoform, start refinement on. New
+  options --max_qvalue, --retain_multiple_orfs, --both_strands, --preset and --cpu (WDL inputs of
+  the same names); --td_dir and --single_best_only are accepted and ignored. WDL output names
+  are unchanged. The WDL defaults change with it: they were minimum length 100, every ORF per
+  isoform and no start refinement; the WDL input single_best_only is accepted and ignored.
 - Cluster-guided single-cell mode runs per-cluster isoform discovery only for clusters with at
   least min_cells_for_cluster_discovery (50) cells (LRAA-singlecell.wdl and
   LRAA-cell_cluster_guided.wdl input). Cells of smaller clusters stay in the initial pooled
