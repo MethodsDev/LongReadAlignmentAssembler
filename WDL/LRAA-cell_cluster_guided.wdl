@@ -170,6 +170,15 @@ workflow LRAA_cell_cluster_guided {
         # unspliced / ambiguous matrices and the per-barcode table are built from them.
         # The per-cluster discovery runs do not get it.
         Boolean sc_nucseq = false
+        # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in the annotation
+        # are masked from isoform analysis and counted separately (LRAA config
+        # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
+        # is the reference annotation to recognize them in, for a run whose annot_gtf is
+        # LRAA's own output. organism (human, mouse, or another name) picks the MHC gene
+        # names and the rDNA sequence LRAA masks.
+        Boolean count_only_immune_genes = false
+        File? count_only_genes_gtf
+        String organism = "human"
 
         # INTERNAL PLUMBING, not a user knob: a whole-library quant the CALLER already
         # ran that is the same run the final quant below would be -- same bam, same gtf,
@@ -344,6 +353,9 @@ workflow LRAA_cell_cluster_guided {
                     # Off even under sc_nucseq: these runs feed the cross-cluster merge,
                     # not the cell matrices, which come from the final quant below.
                     gene_body_counts = false,
+                    count_only_immune_genes = count_only_immune_genes,
+                    count_only_genes_gtf = count_only_genes_gtf,
+                    organism = organism,
                     internal_cap_calibration_json = cap_calibration_json,
                     main_chromosomes = main_chromosomes,
                     partition_workers = cluster_partition_workers,
@@ -491,6 +503,9 @@ workflow LRAA_cell_cluster_guided {
                 polyA_known = polyA_known,
                 config_update_json = final_quant_config_update_json,
                 gene_body_counts = sc_nucseq,
+                count_only_immune_genes = count_only_immune_genes,
+                count_only_genes_gtf = count_only_genes_gtf,
+                organism = organism,
                 main_chromosomes = main_chromosomes,
                 # The one full-library partition of this pass, like the init pass's; see
                 # final_quant_partition_workers.

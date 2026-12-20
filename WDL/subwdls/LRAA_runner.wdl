@@ -72,6 +72,15 @@ task LRAA_runner_task {
         # every read, intronic ones included. Merged here, in the task, so a caller's own
         # config_update_json passes through untouched.
         Boolean gene_body_counts = false
+        # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in the annotation
+        # are masked from isoform analysis and counted separately (LRAA config
+        # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
+        # is the reference annotation to recognize them in, for a run whose annot_gtf is
+        # LRAA's own output. organism (human, mouse, or another name) picks the MHC gene
+        # names and the rDNA sequence LRAA masks.
+        Boolean count_only_immune_genes = false
+        File? count_only_genes_gtf
+        String organism = "human"
         Float? min_alt_splice_freq
         Float? min_alt_unspliced_freq
 
@@ -163,6 +172,9 @@ task LRAA_runner_task {
         Int progress_tail_lines = 20
         Int progress_tail_chars = 5000
     }
+    # whether the task adds keys of its own to config_update_json
+    Boolean merge_config = gene_body_counts || count_only_immune_genes || organism != "human"
+
 
     # Memory when the caller does not say. Peak is the number of chunks running at once
     # times what one chunk holds, and BOTH sides of that are bounded by cpu: chunk
@@ -333,16 +345,23 @@ task LRAA_runner_task {
         cat > "$config_update_file" <<'LRAA_CONFIG_UPDATE_EOF'
 ~{default="" config_update_json}
 LRAA_CONFIG_UPDATE_EOF
-        if [[ "~{gene_body_counts}" == "true" ]]; then
-            python3 - "$config_update_file" <<'GENE_BODY_PY'
-import json, sys
+        if [[ "~{merge_config}" == "true" ]]; then
+            python3 - "$config_update_file" <<'MERGE_CONFIG_PY'
+import json, os, sys
 path = sys.argv[1]
 text = open(path).read().strip()
 cfg = json.loads(text) if text else {}
-cfg["gene_body_counts"] = True
+if "~{gene_body_counts}" == "true":
+    cfg["gene_body_counts"] = True
+if "~{organism}" != "human":
+    cfg["organism"] = "~{organism}"
+if "~{count_only_immune_genes}" == "true":
+    cfg["count_only_immune_genes"] = True
+    if "~{default='' count_only_genes_gtf}":
+        cfg["count_only_genes_gtf"] = os.path.abspath("~{default='' count_only_genes_gtf}")
 with open(path, "wt") as ofh:
     print(json.dumps(cfg), file=ofh)
-GENE_BODY_PY
+MERGE_CONFIG_PY
         fi
 
         # --no_splice_collapsed_outputs below: the WORKFLOW owns those artifacts.
@@ -374,7 +393,7 @@ GENE_BODY_PY
                                  ~{true="--no_filter_internal_priming" false='' no_filter_internal_priming} \
                                  ~{true="--no_filter_mismappings" false='' no_filter_mismappings} \
                                  ~{true="--no_weight_reads_by_3prime_agreement" false='' no_weight_reads_by_3prime_agreement} \
-                                 ~{if select_first([config_update_json, ""]) != "" || gene_body_counts then "--config_update \"$config_update_file\"" else ""} \
+                                 ~{if select_first([config_update_json, ""]) != "" || merge_config then "--config_update \"$config_update_file\"" else ""} \
                                  ~{if defined(min_alt_splice_freq) then "--min_alt_splice_freq " + min_alt_splice_freq else ""} \
                                  ~{if defined(min_alt_unspliced_freq) then "--min_alt_unspliced_freq " + min_alt_unspliced_freq else ""} \
                                  ~{if defined(annot_gtf) then "--gtf " + annot_gtf else ""} \
@@ -575,6 +594,9 @@ workflow LRAA_runner {
         Boolean no_weight_reads_by_3prime_agreement = false
         String? config_update_json
         Boolean gene_body_counts = false
+        Boolean count_only_immune_genes = false
+        File? count_only_genes_gtf
+        String organism = "human"
         Float? min_alt_splice_freq
         Float? min_alt_unspliced_freq
 
@@ -633,6 +655,9 @@ workflow LRAA_runner {
             no_weight_reads_by_3prime_agreement=no_weight_reads_by_3prime_agreement,
             config_update_json=config_update_json,
             gene_body_counts=gene_body_counts,
+            count_only_immune_genes=count_only_immune_genes,
+            count_only_genes_gtf=count_only_genes_gtf,
+            organism=organism,
             min_alt_splice_freq=min_alt_splice_freq,
             min_alt_unspliced_freq=min_alt_unspliced_freq,
             cell_barcode_tag = cell_barcode_tag,

@@ -23,6 +23,8 @@ def _load_lraa_cli_module():
     return module
 
 
+import LRAA_Globals
+
 LRAA_CLI = _load_lraa_cli_module()
 
 
@@ -180,3 +182,26 @@ def test_config_update_accepts_inline_json(tmp_path):
     assert LRAA_CLI._load_config_update_file(str(f)) == {"min_TSS_cap_frac": 0.2}
     with pytest.raises(SystemExit):
         LRAA_CLI._load_config_update_file('{"unterminated": ')
+
+
+@pytest.mark.parametrize(
+    "specified, configured, expected",
+    [
+        (set(), 80.0, LRAA_Globals.HIFI_MIN_PER_ID),
+        ({"min_per_id"}, 90.0, 90.0),
+        # typed, though equal to the library default
+        ({"min_per_id"}, 80.0, 80.0),
+    ],
+)
+def test_hifi_min_per_id_is_a_default_not_an_override(specified, configured, expected):
+    from HiFiPreset import _apply_hifi_config_overrides
+
+    config = {"min_per_id": configured}
+    args = SimpleNamespace(
+        HiFi=True,
+        no_infer_TSS=False,
+        no_infer_PolyA=False,
+        user_specified_dests=specified,
+    )
+    _apply_hifi_config_overrides(config, args)
+    assert config["min_per_id"] == expected

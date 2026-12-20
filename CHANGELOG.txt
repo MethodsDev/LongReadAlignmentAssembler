@@ -1,3 +1,17 @@
+Unreleased
+
+- Immune genes can be counted apart from isoform analysis (config count_only_immune_genes, off by
+  default; workflow input of the same name). Immunoglobulin, T-cell receptor and MHC genes
+  recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
+  without the percent-identity floor, the intron limit or EM, then folded into the outputs. See
+  docs/count_only_immune_genes.md.
+- config organism (default human; mouse is also bundled) picks the rDNA sequence to mask and the MHC
+  gene names. Set to any other name, no rDNA is masked unless --rdna_mask_fasta is given. Runs that
+  do not set it behave as before.
+- An explicit --min_per_id is now kept under --HiFi.
+- Gene symbols: an LRAA gene overlapping several reference genes is named after the one holding most
+  of its reads, and an IG/TR constant gene goes before V, D and J segments.
+
 v0.54.0
 
 Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only

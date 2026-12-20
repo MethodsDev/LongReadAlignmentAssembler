@@ -47,6 +47,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import Util_funcs  # type: ignore
 import TranscriptFiltering  # type: ignore
+import CountedGenes  # type: ignore
 import ReferenceSupport  # type: ignore
 
 FORMAT = (
@@ -595,6 +596,54 @@ def iter_merged_units(unit_inputs, genome_fasta_file, num_workers):
         yield stranded_contig, gtf_text, tracking_records
 
 
+def _carry_forward_counted_genes(
+    gtf_files, chr_restrict, strand_restrict, skip_contigs, ofh, tracking_records
+):
+    """Write the union of the inputs' count-only gene models, each from the first input
+    that has it, and one provenance row per input that does. Returns how many models.
+
+    An input reports only the models its own reads reached, so the sets differ; a given
+    model is the same annotation transcript everywhere.
+    """
+    tag = re.compile(r'(?:^|[;\s]){} "'.format(CountedGenes.TAG))
+    written = {}
+    for gtf_file in gtf_files:
+        ids_here = set()
+        with open(gtf_file, "rt") as fh:
+            for line in fh:
+                cols = line.rstrip("\n").split("\t")
+                if line.startswith("#") or len(cols) < 9 or cols[0] in skip_contigs:
+                    continue
+                if chr_restrict is not None and cols[0] != chr_restrict:
+                    continue
+                if strand_restrict is not None and cols[6] != strand_restrict:
+                    continue
+                tid_m = re.search(r'transcript_id "([^"]*)"', cols[8])
+                if tid_m is None:
+                    continue
+                key = (tid_m.group(1), cols[0], cols[6])
+                if cols[2] == "transcript" and tag.search(cols[8]):
+                    ids_here.add(key)
+                    written.setdefault(key, gtf_file)
+                    gid_m = re.search(r'gene_id "([^"]*)"', cols[8])
+                    tracking_records.append(
+                        {
+                            "merged_transcript_id": key[0],
+                            "merged_gene_id": gid_m.group(1) if gid_m else "",
+                            "contig": cols[0],
+                            "strand": cols[6],
+                            "source_gtf": os.path.basename(gtf_file),
+                            "source_transcript_id": key[0],
+                            "source_has_TSS": 0,
+                            "source_has_PolyA": 0,
+                        }
+                    )
+                # transcript rows precede their exons in every GTF LRAA writes
+                if key in ids_here and written[key] == gtf_file:
+                    ofh.write(line if line.endswith("\n") else line + "\n")
+    return len(written)
+
+
 def main():
 
     parser = argparse.ArgumentParser(
@@ -913,6 +962,7 @@ def main():
     tracking_records = []  # accumulate provenance rows across contigs/strands
 
     contig_strand_to_input_transcripts = defaultdict(list)
+    counted_gene_inputs = []
 
     for gtf_file in gtf_list + ([pooled_gtf] if pooled_gtf is not None else []):
         is_pooled = gtf_file is pooled_gtf
@@ -946,6 +996,12 @@ def main():
             if contig in oversimplify_contigs:
                 continue
             for transcript in transcript_obj_list:
+                if CountedGenes.TAG in transcript.get_meta():
+                    # reference models that were only counted, never reconstructed:
+                    # nothing to merge, carried below
+                    if gtf_file not in counted_gene_inputs:
+                        counted_gene_inputs.append(gtf_file)
+                    continue
                 if exclude_SE and not transcript.has_introns():
                     logger.debug("-excluding SE isoform: {}".format(transcript))
                     continue
@@ -975,6 +1031,17 @@ def main():
     ):
         ofh.write(gtf_text)
         tracking_records.extend(unit_tracking_records)
+
+    # Count-only gene models (pylib/CountedGenes.py), also as raw lines.
+    if counted_gene_inputs:
+        n_carried = _carry_forward_counted_genes(
+            counted_gene_inputs, chr_restrict, strand_restrict, oversimplify_contigs,
+            ofh, tracking_records,
+        )
+        logger.info(
+            "-carried forward {} count-only gene model(s) VERBATIM, the union over the "
+            "inputs".format(n_carried)
+        )
 
     # Copied as RAW LINES, not parsed into Transcript objects and re-emitted. That
     # round trip is what corrupts these records -- it is how a model spanning

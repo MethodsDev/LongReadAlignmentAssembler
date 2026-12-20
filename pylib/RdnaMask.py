@@ -68,6 +68,11 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 DEFAULT_RDNA_CASSETTE_FASTA = os.path.join(
     _REPO_ROOT, "resources", "human_rDNA_cassette.fa"
 )
+# config "organism" -> its bundled rDNA repeat unit. mouse: NCBI BK000964.3.
+RDNA_CASSETTE_FASTA_BY_ORGANISM = {
+    "human": DEFAULT_RDNA_CASSETTE_FASTA,
+    "mouse": os.path.join(_REPO_ROOT, "resources", "mouse_rDNA_cassette.fa"),
+}
 
 # Bumped whenever the algorithm that turns a cassette-vs-genome alignment into a
 # mask changes (the minimap2 preset, the padding rule, the merge rule). Named
@@ -77,16 +82,30 @@ DEFAULT_RDNA_CASSETTE_FASTA = os.path.join(
 MASK_METHOD_VERSION = "v2"
 
 
-def resolve_rdna_fasta(rdna_mask_fasta_arg):
-    """The cassette FASTA to align, or None if masking is disabled by argument.
+def resolve_rdna_fasta(rdna_mask_fasta_arg, organism=None):
+    """The cassette FASTA to align, or None if there is none for this organism.
 
-    ``rdna_mask_fasta_arg`` is ``args.rdna_mask_fasta``: None means "use the
-    bundled default", any other string is a caller-supplied override (a
-    different organism's rDNA unit, for instance). Existence is checked here so
+    ``rdna_mask_fasta_arg`` is ``args.rdna_mask_fasta``: None means "use the one
+    bundled for config ``organism``" (human by default), any other string is a
+    caller-supplied override. An organism with no bundled sequence and no override
+    gets None, with a warning: another species' rDNA would leave its own unmasked and
+    mask unrelated loci that happen to resemble it. Existence is checked here so
     a typo'd path fails at startup with a clear message rather than surfacing as
     an empty mask deep inside a chunk worker's log.
     """
-    path = rdna_mask_fasta_arg or DEFAULT_RDNA_CASSETTE_FASTA
+    path = rdna_mask_fasta_arg
+    if not path:
+        if organism is None:
+            organism = LRAA_Globals.config.get("organism")
+        organism = str(organism or "human").strip().lower()
+        path = RDNA_CASSETTE_FASTA_BY_ORGANISM.get(organism)
+        if path is None:
+            logger.warning(
+                "no rDNA sequence is bundled for organism '%s' (bundled: %s), so no "
+                "rDNA is masked; give one with --rdna_mask_fasta",
+                organism, ", ".join(sorted(RDNA_CASSETTE_FASTA_BY_ORGANISM)),
+            )
+            return None
     path = os.path.realpath(path)
     if not os.path.exists(path):
         raise FileNotFoundError(
@@ -253,6 +272,8 @@ def build_rdna_mask_bed(
     # that never extracts one, for instance) gets "nothing to mask" rather than a
     # crash. Any REAL absence fails loudly and more informatively moments later,
     # at the pysam.FastaFile open every consumer of this genome also needs.
+    if rdna_fasta is None:
+        return None
     if not os.path.exists(genome_fasta):
         logger.info(
             "rDNA mask: %s does not exist -- skipping (nothing to mask)",

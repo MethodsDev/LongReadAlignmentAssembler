@@ -447,24 +447,20 @@ def test_prep_key_via_flag_reaches_prep_and_workers_together(tmp_path, inputs):
     assert "--min_per_id 90" in cmds, cmds
 
 
-def test_hifi_preset_beats_an_explicit_prep_flag_in_both_modes(tmp_path, inputs):
-    """--HiFi --min_per_id 90 resolves to 97.0, unchunked AND chunked.
+def test_explicit_min_per_id_beats_the_hifi_preset(tmp_path, inputs):
+    """--HiFi --min_per_id 90 filters at 90, in the workers and in prep.
 
-    The preset overwrites the seeded value in main(), so 97.0 is what unchunked
-    mode runs. Forwarding the RESOLVED value rather than the raw argument is what
-    keeps chunked mode agreeing: forwarding the raw 90 would have let
-    --config_update's last-wins position hand the worker a value unchunked mode
-    would never use.
+    The preset used to overwrite the user's value with 97 and say nothing.
     """
     bam, gtf, genome = inputs
     r = _chunked(tmp_path, bam, gtf, genome, "--HiFi", "--min_per_id", "90")
     _assert_ok(r, tmp_path)
 
     forwarded = _worker_applied_config(tmp_path)
-    assert forwarded.get("min_per_id") == 97.0, forwarded
+    assert forwarded.get("min_per_id") == 90.0, forwarded
 
     cmds = " ".join(_prep_norm_commands(tmp_path))
-    assert "--min_per_id 97" in cmds, cmds
+    assert "--min_per_id 90" in cmds, cmds
 
 
 def test_prep_key_via_config_update_reaches_prep_too(tmp_path, inputs):

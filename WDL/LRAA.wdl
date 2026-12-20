@@ -162,6 +162,15 @@ workflow LRAA_wf {
         # in every scattering mode, merged into config_update_json there rather than
         # here. Isoform outputs are unchanged by it.
         Boolean gene_body_counts = false
+        # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in the annotation
+        # are masked from isoform analysis and counted separately (LRAA config
+        # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
+        # is the reference annotation to recognize them in, for a run whose annot_gtf is
+        # LRAA's own output. organism (human, mouse, or another name) picks the MHC gene
+        # names and the rDNA sequence LRAA masks.
+        Boolean count_only_immune_genes = false
+        File? count_only_genes_gtf
+        String organism = "human"
         Boolean quant_only = false
         # TSS cap calibration (v0.47.0): whether the library carries the untemplated-G
         # cap signature, and its baseline, decided ONCE on the whole bam before any
@@ -684,6 +693,9 @@ workflow LRAA_wf {
                     no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                     config_update_json = effective_config_update_json,
                     gene_body_counts = gene_body_counts,
+                    count_only_immune_genes = count_only_immune_genes,
+                    count_only_genes_gtf = count_only_genes_gtf,
+                    organism = organism,
                     retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                     rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
                     cell_barcode_tag = cell_barcode_tag,
@@ -799,6 +811,9 @@ workflow LRAA_wf {
                 no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                 config_update_json = effective_config_update_json,
                 gene_body_counts = gene_body_counts,
+                count_only_immune_genes = count_only_immune_genes,
+                count_only_genes_gtf = count_only_genes_gtf,
+                organism = organism,
                 retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                 rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
                 cell_barcode_tag = cell_barcode_tag,

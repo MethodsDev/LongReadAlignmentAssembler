@@ -212,3 +212,51 @@ def test_quant_only_reference_gtf_with_attributes_between_ids(tmp_path):
     assert 'transcript_id "GENE_A^ENST01"; transcript_version "2";' in updated[1]
     assert 'gene_version "5";' in updated[1]
     assert 'transcript_id "GENE_A^ENST01"' in updated[2]
+
+
+def test_gene_symbol_follows_the_reads_of_the_isoform_matrix(tmp_path):
+    script = Path(__file__).with_name("incorporate_gene_symbols_in_sc_features.py")
+    ref_gtf = tmp_path / "reference.gtf"
+    ref_gtf.write_text(
+        "".join(
+            'chr2\tref\ttranscript\t1\t100\t.\t-\t.\tgene_id "{0}"; transcript_id "{0}_TX"; gene_name "{1}";\n'.format(g, n)
+            for g, n in (("REF_V", "IGKV4-1"), ("REF_C", "IGKC"))
+        )
+    )
+    id_mappings = tmp_path / "id_mappings.tsv"
+    id_mappings.write_text(
+        "gene_id\ttranscript_id\ttranscript_splice_hash_code\nG\tT1\tS1\nG\tT2\tS2\n"
+    )
+    tracking = tmp_path / "gffcmp.tracking"
+    tracking.write_text(
+        "TCONS_1\tXLOC_1\tREF_V|REF_V_TX\t=\tq1:G|T1|1|1.0|1.0|1.0\n"
+        "TCONS_2\tXLOC_1\tREF_C|REF_C_TX\tj\tq1:G|T2|1|1.0|1.0|1.0\n"
+    )
+    matrices = {
+        "gene": (["G"], [(1, 1, 60), (1, 2, 41)]),
+        "isoform": (["T1", "T2"], [(1, 1, 1), (2, 1, 59), (2, 2, 41)]),
+    }
+    dirs = []
+    for level, (features, entries) in matrices.items():
+        d = tmp_path / level
+        d.mkdir()
+        dirs.append(str(d))
+        with gzip.open(d / "features.tsv.gz", "wt") as fh:
+            fh.write("\n".join(features) + "\n")
+        with gzip.open(d / "matrix.mtx.gz", "wt") as fh:
+            fh.write("%%MatrixMarket matrix coordinate real general\n")
+            fh.write("{} 2 {}\n".format(len(features), len(entries)))
+            fh.writelines("{} {} {}\n".format(*e) for e in entries)
+
+    result = subprocess.run(
+        [sys.executable, str(script), "--ref_gtf", str(ref_gtf), "--id_mappings", str(id_mappings),
+         "--gffcompare_tracking", str(tracking), "--sparseM_dirs"] + dirs,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    names = {}
+    for level, d in zip(matrices, dirs):
+        with gzip.open(Path(d) / "features.tsv.gz", "rt") as fh:
+            names[level] = fh.read().split()
+    assert names == {"gene": ["IGKC^G"], "isoform": ["IGKV4-1^T1", "IGKC^T2"]}

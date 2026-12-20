@@ -162,6 +162,14 @@ workflow LRAA_singlecell_wf {
     # warning when the spliced reads say otherwise. Needs the initial pass to run when
     # clustering runs: a precomputed init tracking file carries no gene-body counts.
     Boolean sc_nucseq = false
+    # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in
+    # initial_annot_gtf are masked from isoform analysis in every pass and counted
+    # separately (docs/count_only_immune_genes.md). Needs initial_annot_gtf; in de novo
+    # runs, which have none, it does nothing.
+    Boolean count_only_immune_genes = false
+    # human, mouse, or another name: picks the MHC gene names and the rDNA sequence LRAA
+    # masks. No rDNA is masked for an organism other than human and mouse.
+    String organism = "human"
     Int min_features_nucseq = 1000
     # With sc_nucseq and filtered (called) nuclei, min_features_nucseq is a target, not a
     # hard floor: when fewer than min_features_nucseq_min_passing_cells nuclei, or less
@@ -609,6 +617,9 @@ workflow LRAA_singlecell_wf {
         # init_config_update_json: reuse_init_as_final_quant below requires that input
         # unset, and the final quant gets the same key from sc_nucseq.
         gene_body_counts = sc_nucseq,
+        count_only_immune_genes = count_only_immune_genes && defined(initial_annot_gtf),
+        count_only_genes_gtf = initial_annot_gtf,
+        organism = organism,
         # Also given to the cluster_guided call below, for its whole-library final
         # quant only; see the input's declaration.
         num_total_reads = num_total_reads,
@@ -917,6 +928,9 @@ workflow LRAA_singlecell_wf {
         docker_sc = docker_sc,
         quant_only_cluster_guided = quant_only,
         sc_nucseq = sc_nucseq,
+        count_only_immune_genes = count_only_immune_genes && defined(initial_annot_gtf),
+        count_only_genes_gtf = initial_annot_gtf,
+        organism = organism,
         internal_final_quant_tracking = reuse_final_quant_tracking,
         internal_final_quant_expr = reuse_final_quant_expr,
         internal_final_quant_read_assignment_summary = reuse_final_quant_summary,
@@ -965,6 +979,7 @@ workflow LRAA_singlecell_wf {
     call build_rdna_mask_bed {
       input:
         genome = referenceGenome,
+        organism = organism,
         docker = docker
     }
   }
@@ -1158,6 +1173,7 @@ task build_rdna_mask_bed {
     # bundled cassette), as a bed of the regions whose alignments LRAA discards.
     input {
         File genome
+        String organism = "human"
         String docker
         Int cpu = 4
         Int memoryGB = 24
@@ -1171,7 +1187,7 @@ task build_rdna_mask_bed {
             echo "build_rdna_mask_bed.py not in this image (LRAA < v0.54.0): no rdna_mask_bed output" >&2
             exit 0
         fi
-        build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu}
+        build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu} ~{if organism != "human" then "--organism " + organism else ""}
     >>>
     output {
         File? rdna_mask_bed = "rdna_mask.bed"

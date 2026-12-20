@@ -478,7 +478,7 @@ def _write_log(log_out, mirror, sequence, info, expr, total_models, n_survivors)
 # ---------------------------------------------------------------------------
 def run_mismapping_filter(
     gtf_in, quant_in, genome_fasta, gtf_out, quant_out, log_out, workdir, threads=1,
-    exempt_contigs=None,
+    exempt_contigs=None, exempt_transcript_ids=None,
 ):
     """Filter a merged whole-genome GTF + quant.expr. Returns the drop-set.
 
@@ -488,6 +488,10 @@ def run_mismapping_filter(
     in different cluster-guided inputs, and merge_LRAA_GTFs then refuses to merge an
     oversimplified contig whose per-input record sets disagree. Same reasoning as the
     read floor _run_oversimplify_best_overlap already declines to apply.
+
+    exempt_transcript_ids: models kept whatever the detectors say (the count-only genes,
+    whose counts did not come from isoform identification). They still count as the
+    higher-expressed model another one can be an artifact of.
     """
     cfg = LRAA_Globals.config
     tol = int(cfg["mismap_junction_tolerance"])
@@ -530,6 +534,11 @@ def run_mismapping_filter(
             for tid in exempted:
                 mirror.pop(tid, None)
                 sequence.pop(tid, None)
+
+    for tid in drop_set & set(exempt_transcript_ids or ()):
+        drop_set.discard(tid)
+        mirror.pop(tid, None)
+        sequence.pop(tid, None)
 
     n_survivors = len(info) - len(drop_set)
     logger.info(
