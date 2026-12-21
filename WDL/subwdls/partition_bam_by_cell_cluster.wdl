@@ -14,20 +14,11 @@ task partition_bam_by_cell_cluster {
         # Restrict the EMITTED cluster bams to these references, space-separated as
         # every caller's main_chromosomes is. Empty means emit every reference.
         #
-        # This is the ONLY place the run's contig restriction has to be applied on
-        # the bam-preparation side: normalization, the cluster merge and the merged
-        # normalization all consume THESE bams, so they inherit it. The LRAA calls
-        # were already restricted by main_chromosomes on their own.
-        #
-        # It does NOT change any TPM denominator on the full input bam: that bam is
-        # untouched here, so the initial pass still counts the whole library. Each
-        # per-cluster LRAA call resolves its own denominator from the cluster bam it
-        # is handed (LRAA:2420-2421), so restricting these bams does make those
-        # denominators subset-relative -- per cluster, as they already were.
+        # LRAA.wdl (sc_emit_cluster_bams) passes the run's main_chromosomes, so the
+        # cluster bams hold the references the run quantified.
         String main_chromosomes = ""
         # Clusters with fewer cells than this in cell_clusters_info get no bam (0 keeps
-        # every cluster). The cluster-guided workflow uses it to skip per-cluster
-        # discovery for small clusters; their cells stay in every whole-library step.
+        # every cluster).
         Int min_cells_per_cluster = 0
         # With min_cells_per_cluster set: fail unless clusters at or above it hold at
         # least this fraction of the clustered cells.
@@ -133,8 +124,7 @@ task partition_bam_by_cell_cluster {
             echo "cells in clusters with >= ~{min_cells_per_cluster} cells: $N_KEPT of $N_ALL" >&2
             if ! awk -v k="$N_KEPT" -v a="$N_ALL" -v f=~{min_fraction_cells_kept} 'BEGIN { exit !(a > 0 && k > 0 && k / a >= f) }'; then
                 echo "ERROR: only $N_KEPT of $N_ALL clustered cells are in clusters of at least ~{min_cells_per_cluster} cells (required fraction ~{min_fraction_cells_kept})." >&2
-                echo "Cluster-guided isoform discovery would leave out too many cells, so it is not run." >&2
-                echo "Use the LRAA init (pooled pseudobulk) results of this run, or lower min_cells_for_cluster_discovery / min_fraction_cells_cluster_guided." >&2
+                echo "Lower min_cells_per_cluster or min_fraction_cells_kept." >&2
                 exit 1
             fi
             CLUSTERS="$(pwd)/clusters.min_cells.tsv"

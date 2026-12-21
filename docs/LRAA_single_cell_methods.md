@@ -127,7 +127,9 @@ Pertea G, Pertea M. (2020). GFF Utilities: GffRead and GffCompare. *F1000Researc
 
 The single-cell mode quantifies once, over all cells, and per-cluster counts come from that one
 pooled quant (see "Per-Cluster Pseudobulk" above). There is no separate per-cluster quantification
-workflow. To quantify a cluster's reads by themselves, split the BAM by cluster
-(`util/sc/partition_bam_by_cell_cluster.py`) and run `WDL/LRAA.wdl`, or `LRAA --quant_only`, on
+workflow. To quantify a cluster's reads by themselves, split the BAM by cluster (set
+`sc_emit_cluster_bams = true` in `LRAA.wdl` to get the per-cluster BAMs as outputs
+`sc_cluster_bams` / `sc_cluster_cell_lists`, or run `util/sc/partition_bam_by_cell_cluster.py`)
+and run `WDL/LRAA.wdl`, or `LRAA --quant_only`, on
 that cluster's BAM like any bulk sample. Each such run builds its own splice graph and its own
 abundance estimates from that cluster's reads.

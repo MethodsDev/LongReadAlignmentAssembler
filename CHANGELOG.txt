@@ -44,6 +44,10 @@ outputs are gone.
   the one pooled quant (above); to quantify one cluster on its own, quantify that cluster's BAM
   with LRAA.wdl or LRAA --quant_only like any sample. --chunk_plan / --emit_cut_plan
   (internal_chunk_plan) and --bam_for_cut_selection remain.
+- Single-cell mode can write one bam per cell cluster: sc_emit_cluster_bams = true in LRAA.wdl
+  (default false) gives outputs sc_cluster_bams and sc_cluster_cell_lists, split from the input
+  bam by cell barcode over main_chromosomes, when the run has clusters (Seurat or
+  cell_clusters_tsv).
 - Single-cell mode is part of WDL/LRAA.wdl: set single_cell = true. One LRAA run over the whole
   library (de novo, ref-guided with annot_gtf, or quant_only), then the cell-by-gene, isoform and
   splice-pattern matrices; with sc_nucseq, gene-body counts and the gene_full / spliced /

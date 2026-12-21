@@ -5,6 +5,7 @@ import "subwdls/LRAA_runner.wdl" as LRAA_runner
 import "subwdls/LRAA_chunk_scatter.wdl" as ChunkScatter
 import "subwdls/LRAA-build_sparse_matrices_from_tracking.wdl" as BuildMatrices
 import "subwdls/LRAA_singlecell_tasks.wdl" as SCTasks
+import "subwdls/partition_bam_by_cell_cluster.wdl" as PartitionBam
 
 
 workflow LRAA_wf {
@@ -387,6 +388,10 @@ workflow LRAA_wf {
         # empty-droplet filter and Seurat are skipped and these clusters are used for the
         # per-cluster pseudobulk.
         File? cell_clusters_tsv
+        # Also write one bam per cell cluster (the input bam split by each read's cell
+        # barcode), for viewing reads by cluster or running LRAA on one cluster. Needs
+        # clusters (Seurat or cell_clusters_tsv); restricted to main_chromosomes.
+        Boolean sc_emit_cluster_bams = false
 
         # Empty-droplet filter (emptyDrops) before clustering. filter_seed is its Monte
         # Carlo seed, separate from Seurat's seed below.
@@ -1135,6 +1140,17 @@ workflow LRAA_wf {
                     quant_expr_files = sc_split_quant_by_cluster.cluster_quant_exprs,
                     docker = docker
             }
+            if (sc_emit_cluster_bams) {
+                call PartitionBam.partition_bam_by_cell_cluster as sc_partition_bam_by_cluster {
+                    input:
+                        sample_id = sample_id,
+                        cell_clusters_info = select_first([sc_cell_clusters]),
+                        inputBAM = inputBAM,
+                        cell_barcode_tag = cell_barcode_tag,
+                        main_chromosomes = main_chromosomes,
+                        docker = docker
+                }
+            }
         }
 
         # 4) Gene symbols, on the filtered matrices when the filter ran, else on the
@@ -1289,6 +1305,9 @@ workflow LRAA_wf {
     File? cluster_isoform_counts_matrix = sc_cluster_pseudobulk.cluster_isoform_counts_matrix
     File? cluster_isoform_TPM_matrix = sc_cluster_pseudobulk.cluster_isoform_TPM_matrix
     File? cluster_isoform_counts_forDiffIsoUsage = sc_cluster_pseudobulk.cluster_isoform_counts_forDiffIsoUsage
+    # sc_emit_cluster_bams: one bam per cluster, and the cells of each (same order)
+    Array[File]? sc_cluster_bams = sc_partition_bam_by_cluster.partitioned_bams
+    Array[File]? sc_cluster_cell_lists = sc_partition_bam_by_cluster.partitioned_cell_lists
     # Gene symbols (ref_annot_gtf_source_gene_symbols): gffcompare against the reference,
     # and the matrices (filtered when the filter ran) with symbol-prefixed features.
     File? incl_gene_symbols_gffcompare_tracking = sc_gffcompare.tracking

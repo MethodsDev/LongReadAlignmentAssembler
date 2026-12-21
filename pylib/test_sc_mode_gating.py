@@ -44,6 +44,7 @@ SC_CALLS = (
     "sc_split_quant_by_cluster",
     "sc_tar_cluster_exprs",
     "sc_cluster_pseudobulk",
+    "sc_partition_bam_by_cluster",
     "sc_gffcompare",
     "sc_gene_symbols",
     "sc_rdna_mask_bed",
@@ -167,6 +168,7 @@ def _sc_inputs(**over):
         "annot_gtf": False,
         "emit_rdna_mask_bed": True,
         "filter_mismappings": True,
+        "sc_emit_cluster_bams": False,
     }
     base.update(over)
     out = {}
@@ -215,6 +217,14 @@ def test_supplied_clusters_skip_filter_and_seurat_but_keep_matrices():
     assert not r["sc_filter_good_cells"] and not r["sc_seurat"]
     assert r["sc_merge_shard_sparse"]
     assert r["sc_split_quant_by_cluster"] and r["sc_cluster_pseudobulk"]
+
+
+def test_cluster_bams_only_on_request_and_with_clusters():
+    assert not _run()[1]["sc_partition_bam_by_cluster"]
+    assert _run(sc_emit_cluster_bams=True)[1]["sc_partition_bam_by_cluster"]
+    assert _run(sc_emit_cluster_bams=True, cell_clusters_tsv=True)[1]["sc_partition_bam_by_cluster"]
+    assert not _run(sc_emit_cluster_bams=True, sc_cluster_cells=False)[1]["sc_partition_bam_by_cluster"]
+    assert not _run(sc_emit_cluster_bams=True, single_cell=False)[1]["sc_partition_bam_by_cluster"]
 
 
 def test_no_clustering_gives_matrices_only():
