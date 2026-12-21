@@ -367,6 +367,21 @@ def merge_stranded_contig(stranded_contig, transcript_list, genome_fasta_file):
 
     transfer_reference_identity(transcripts, input_transcripts)
 
+    # A 3' end an input kept although A-rich (PolyA_IP_spared) is kept by the same rule
+    # in the merged model that ends at that same base.
+    spared_ends = {}
+    for t in input_transcripts:
+        reason = t.get_polyA_IP_spared()
+        if reason is not None:
+            lend, rend = t.get_coords()
+            spared_ends[(t.get_orient(), rend if t.get_orient() == "+" else lend)] = reason
+    if spared_ends:
+        for t in transcripts:
+            lend, rend = t.get_coords()
+            reason = spared_ends.get((t.get_orient(), rend if t.get_orient() == "+" else lend))
+            if reason is not None:
+                t.set_polyA_IP_spared(reason)
+
     # 3'-end annotation, RECOMPUTED rather than carried over from the inputs.
     # reconstruct_isoforms builds new Transcript objects out of multipaths, so an
     # input's PAS/InternalPriming metadata is gone by here -- every merged model

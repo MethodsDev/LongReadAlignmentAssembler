@@ -338,7 +338,10 @@ the most read support of any PolyA site in its component and at least
 was not spared this way. This keeps the main 3' end of a highly expressed gene whose genuine
 cleavage site lies in A-rich sequence, which the veto alone would replace by a rare read-through
 form, while chance PAS hexamers upstream of internal-priming stacks inside genes stay vetoed.
-`polyA_IP_veto_spare_PAS_dominant = false` turns this off.
+`polyA_IP_veto_spare_PAS_dominant = false` turns this off. A model ending at such a site keeps its
+`InternalPriming "True"` attribute (the genome downstream is A-rich) and also carries
+`PolyA_IP_spared "PAS_dominant"`; the internal-priming filters never delete a model with that
+attribute, and `merge_LRAA_GTFs.py` gives it to a merged model ending at the same base.
 
 Novel isoforms (those not matching reference annotation) must be supported by at least 2
 uniquely assigned reads.

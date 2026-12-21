@@ -26,6 +26,7 @@ class Transcript(GenomeFeature):
         # Re-emitted by to_GTF_format via their accessors, which already fall back
         # to an imported _meta value; writing _meta too would duplicate the key.
         "InternalPriming",
+        "PolyA_IP_spared",
         "PAS",
         "PAS_offset",
         # An input GTF's TPM is a rate against a library this run never measured.
@@ -88,6 +89,8 @@ class Transcript(GenomeFeature):
         self._PolyA_read_count = None
 
         self._likely_internal_primed = None
+        # GenomeFeature.PolyAsite.IP_SPARED_* when the 3' end was kept although A-rich
+        self._polyA_IP_spared = None
         self._polyA_signal = None          # canonical PAS hexamer, transcript sense
         self._polyA_signal_offset = None   # signed nt from the 3' end to its first base
 
@@ -406,6 +409,31 @@ class Transcript(GenomeFeature):
     def set_likely_internal_primed(self, TorF_boolean):
         # indicate if the transcript looks like it's internally primed.
         self._likely_internal_primed = TorF_boolean
+
+    def set_polyA_IP_spared(self, reason):
+        """Record why the model's 3' end is kept although it may look internally primed
+        (a PolyAsite.IP_SPARED_* value), or None."""
+        self._polyA_IP_spared = reason
+
+    def get_polyA_IP_spared(self):
+        """PolyAsite.IP_SPARED_* when the model ends at a PolyA site kept despite
+        looking internally primed, else None: set explicitly, read off the simple
+        path's PolyA node, or imported from the input GTF."""
+        if self._polyA_IP_spared is not None:
+            return self._polyA_IP_spared
+        if self._simplepath is not None and self._multipath is not None:
+            for node_id in (self._simplepath[0], self._simplepath[-1]):
+                if isinstance(node_id, str) and node_id.startswith("POLYA:"):
+                    try:
+                        sg = self._multipath.get_splice_graph()
+                        node_obj = sg.get_node_obj_via_id(node_id) if sg is not None else None
+                    except Exception:
+                        node_obj = None
+                    if node_obj is not None and hasattr(node_obj, "get_ip_spared"):
+                        return node_obj.get_ip_spared()
+        if self._meta and "PolyA_IP_spared" in self._meta:
+            return self._meta["PolyA_IP_spared"]
+        return None
 
     def set_polyA_signal(self, hexamer, offset):
         """Record the canonical polyadenylation signal found upstream of this model's
@@ -785,6 +813,9 @@ class Transcript(GenomeFeature):
         internal_primed = self.get_likely_internal_primed()
         if internal_primed is not None:
             misc_transcript_features["InternalPriming"] = str(internal_primed)
+        ip_spared = self.get_polyA_IP_spared()
+        if ip_spared is not None:
+            misc_transcript_features["PolyA_IP_spared"] = str(ip_spared)
 
         polyA_signal = self.get_polyA_signal()
         if polyA_signal is not None:
@@ -1306,6 +1337,8 @@ class GTF_contig_to_transcripts:
                 transcript_obj._likely_internal_primed = (
                     True if transcript_meta["InternalPriming"] == "True" else False
                 )
+            if "PolyA_IP_spared" in transcript_meta:
+                transcript_obj.set_polyA_IP_spared(transcript_meta["PolyA_IP_spared"])
 
             # same for PAS, so a value written by an earlier run survives a
             # quant-only pass rather than being silently dropped on re-export

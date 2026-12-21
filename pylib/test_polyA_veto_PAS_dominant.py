@@ -183,3 +183,59 @@ def test_end_to_end_identification_then_component():
     sg._splice_graph.add_nodes_from(sg._PolyA_objs)
     sg._eliminate_low_support_PolyA(list(sg._splice_graph.nodes))
     assert sorted(o.get_coords()[0] for o in sg._PolyA_objs) == [2500]
+
+
+# ------------------------------------------------- PolyA_IP_spared on the models
+
+
+def test_spared_site_names_its_reason():
+    site = PolyAsite("chr1", 1000, 1000, "+", 50)
+    assert site.get_ip_spared() is None
+    site.set_pas_provisional()
+    assert site.get_ip_spared() == PolyAsite.IP_SPARED_PAS_DOMINANT == "PAS_dominant"
+    assert PolyAsite.IP_SPARED_ATTR == "PolyA_IP_spared"
+
+
+def _model(exons, spared=None):
+    from Transcript import Transcript
+
+    t = Transcript("chr1", exons, "+")
+    t.set_gene_id("g1")
+    t.set_transcript_id("t.{}".format(len(exons)))
+    t.set_simple_path(["n1"])
+    t._imported_has_POLYA = True
+    if spared:
+        t.set_polyA_IP_spared(spared)
+    return t
+
+
+def test_spared_models_keep_both_attributes_and_survive_the_filter():
+    import TranscriptFiltering
+
+    contig = _contig()  # A-rich after 1000, AATAAA upstream
+    spared = _model([[900, 1000]], PolyAsite.IP_SPARED_PAS_DOMINANT)
+    plain = _model([[800, 850], [900, 1000]])
+    plain.set_transcript_id("t.plain")
+    kept = TranscriptFiltering.filter_internally_primed_transcripts(
+        [spared, plain], contig, "+", known_transcripts=None,
+        restrict_filter_to_monoexonic=False,
+    )
+    # the monoexonic spared model stays; the unspared A-rich one goes
+    assert kept == [spared]
+    gtf = spared.to_GTF_format()
+    assert 'InternalPriming "True"' in gtf
+    assert 'PolyA_IP_spared "PAS_dominant"' in gtf
+
+
+def test_spared_attribute_round_trips_through_a_gtf(tmp_path):
+    from Transcript import GTF_contig_to_transcripts
+
+    gtf_path = tmp_path / "s.gtf"
+    gtf_path.write_text(
+        'chr1\tLRAA\ttranscript\t900\t1000\t.\t+\t.\tgene_id "g1"; transcript_id "t1"; '
+        'PolyA "True"; InternalPriming "True"; PolyA_IP_spared "PAS_dominant";\n'
+        'chr1\tLRAA\texon\t900\t1000\t.\t+\t.\tgene_id "g1"; transcript_id "t1";\n'
+    )
+    (t,) = GTF_contig_to_transcripts.parse_GTF_to_Transcripts(str(gtf_path))["chr1"]
+    assert t.get_polyA_IP_spared() == "PAS_dominant"
+    assert t.to_GTF_format().count('PolyA_IP_spared "PAS_dominant"') == 1

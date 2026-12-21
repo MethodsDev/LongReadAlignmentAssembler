@@ -227,6 +227,14 @@ class PolyAsite(GenomeFeature):
 
     polyA_counter = 0
 
+    # GTF attribute naming why a model's A-rich (InternalPriming "True") 3' end was kept
+    # anyway, and its values. A model carrying it keeps its PolyA site; the
+    # internal-priming filters do not delete it.
+    IP_SPARED_ATTR = "PolyA_IP_spared"
+    # a PAS hexamer upstream, and the site is its gene's dominant 3' end
+    # (polyA_IP_veto_spare_PAS_dominant)
+    IP_SPARED_PAS_DOMINANT = "PAS_dominant"
+
     def __init__(self, contig_acc, lend, rend, orient, count):
         super().__init__(contig_acc, lend, rend, orient)
 
@@ -253,6 +261,12 @@ class PolyAsite(GenomeFeature):
 
     def is_pas_provisional(self):
         return self._pas_provisional
+
+    def get_ip_spared(self):
+        """Why this site was kept although it looks internally primed, or None. Called
+        on a site still in the graph after Splice_graph._resolve_PAS_provisional_PolyA,
+        where a provisional site that remains is one the rule spared."""
+        return PolyAsite.IP_SPARED_PAS_DOMINANT if self._pas_provisional else None
 
     def __repr__(self):
         return "PolyAsite: {} {}:{}-{} [{}] read_count:{}".format(

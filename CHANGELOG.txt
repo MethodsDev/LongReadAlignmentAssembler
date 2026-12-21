@@ -12,7 +12,9 @@ outputs are gone.
   Config keys polyA_IP_veto_spare_PAS_dominant (default true; false restores the previous rule)
   and polyA_IP_veto_spare_PAS_min_dominance. The reference reprieve (--polyA_known) still comes
   first; monoexonic models (where the check is deferred to transcript filtering) and sites from
-  an input annotation are unaffected.
+  an input annotation are unaffected. Models ending at a spared site keep InternalPriming "True"
+  and carry PolyA_IP_spared "PAS_dominant" in the GTF; the internal-priming filters keep any model
+  with that attribute, and it survives GTF re-import and merge_LRAA_GTFs.py.
 
 - Genome build presets: config genome_build (workflow input of the same name; default
   human-GRCh38) selects the bundled resources of one assembly in resources/genome_builds/: the

@@ -1410,6 +1410,7 @@ def prune_likely_degradation_products(transcripts, splice_graph, frac_read_assig
             t_i._cdna_len = sum(seg[1] - seg[0] + 1 for seg in exons)
             t_i.refresh_boundary_annotations_from_simple_path()
             t_i.set_PolyA_read_count(t_j.get_PolyA_read_count())
+            t_i.set_polyA_IP_spared(t_j.get_polyA_IP_spared())
             return True
 
         transcript_prune_as_degradation = set()
@@ -1888,6 +1889,7 @@ def filter_internally_primed_transcripts(
     retained_transcripts = list()
     n_flagged = 0
     n_deleted = 0
+    n_spared = 0
 
     for transcript in transcripts:
 
@@ -1913,7 +1915,14 @@ def filter_internally_primed_transcripts(
 
         filter_flag = False
 
-        if looks_internally_primed:
+        ip_spared = transcript.get_polyA_IP_spared()
+
+        if looks_internally_primed and ip_spared is not None:
+            # kept by an explicit rule (GenomeFeature.PolyAsite.IP_SPARED_*); the
+            # InternalPriming attribute still says what the genome looks like
+            n_spared += 1
+
+        elif looks_internally_primed:
 
             end_check = transcript_rend if contig_strand == "+" else transcript_lend
             agrees_with_known_3prime = (
@@ -1950,7 +1959,8 @@ def filter_internally_primed_transcripts(
 
     logger.info(
         f"{_prefix}internal priming: {n_flagged} of {len(transcripts)} transcripts "
-        f"flagged, {n_deleted} deleted, {len(retained_transcripts)} retained"
+        f"flagged, {n_spared} spared by PolyA_IP_spared, {n_deleted} deleted, "
+        f"{len(retained_transcripts)} retained"
     )
 
     return retained_transcripts
