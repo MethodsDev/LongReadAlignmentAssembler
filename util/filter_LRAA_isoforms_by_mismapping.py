@@ -65,7 +65,7 @@ def main():
         default=None,
         help="comma/space-separated contig(s) carried forward verbatim (oversimplified, "
         "e.g. 'chrM'); their models are reference-derived and exempt from this filter, so "
-        "cluster-guided per-input record sets stay identical for merge_LRAA_GTFs.",
+        "per-input record sets stay identical for merge_LRAA_GTFs.",
     )
 
     # Threshold overrides (default from LRAA_Globals.config).

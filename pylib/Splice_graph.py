@@ -345,8 +345,8 @@ class Splice_graph:
         # guide 5' ends, for require_cap_for_new_TSS; needed by the read pass, which
         # runs before the guide is folded in below. Only 5' ends the guide calls a TSS
         # (TSS "True") count: a model without one starts at a read extent, often a 5'
-        # truncation point. In a cluster-guided run the guide is the pooled LRAA gtf,
-        # which carries the attribute on every model; a gtf without it (a reference
+        # truncation point. An LRAA gtf as the guide carries the attribute on every
+        # model; a gtf without it (a reference
         # annotation, parsed as False) vouches for no site.
         self._guide_TSS_positions = sorted(
             {
@@ -1155,9 +1155,8 @@ class Splice_graph:
         truncation site: 13% vs 6% pooled). With fewer than
         min_TSS_cap_calibration_peaks such peaks the pooled reads decide.
 
-        TSS_cap_signature "on" skips the contrast (the single-cell workflow sets it
-        for cluster runs, whose reads are too few to calibrate; the pooled run showed
-        the signature); the baseline then needs only min_TSS_cap_baseline_reads.
+        TSS_cap_signature "on" skips the contrast (for a run whose reads are too few
+        to calibrate, e.g. part of a library whose whole run showed the signature); the baseline then needs only min_TSS_cap_baseline_reads.
         "off" disables the cap rules.
         """
         cfg = LRAA_Globals.config
@@ -1403,7 +1402,7 @@ class Splice_graph:
 
         Source is ONLY the explicit --polyA_known trusted cleavage set. As of v0.43.0 the
         reprieve no longer derives from the --gtf annotation's transcript termini: a
-        structural guide (GENCODE, or the cluster-guided de-novo init GTF) is not
+        structural guide (GENCODE, or a de-novo LRAA GTF from an earlier run) is not
         cleavage-validated evidence, and trusting its termini let A-rich internal-priming
         ends within +/-25 nt be re-blessed as PolyA sites (the "halo"). Seeding boundaries
         from an input GTF now happens only where it belongs -- the merge and quant-only --
@@ -1602,12 +1601,6 @@ class Splice_graph:
         # and only add positive deltas to avoid double-count inflation.
         tss_src_coord_max_support = defaultdict(int)
         polya_src_coord_max_support = defaultdict(int)
-        # Merge only: boundary support from the pooled-sample GTF (merge_LRAA_GTFs.py
-        # --pooled_gtf) is kept apart. Its reads are, for the most part, the same reads
-        # the per-cluster GTFs already counted, so it is folded in afterwards by
-        # _fold_in_pooled_site_support as a residual rather than summed.
-        pooled_TSS_counter = defaultdict(int)
-        pooled_PolyA_counter = defaultdict(int)
 
         ## Exon Coverage and Intron Capture
 
@@ -1675,14 +1668,8 @@ class Splice_graph:
             # Note: under LRAA MERGE mode, the mp_counter is separately updated for read counts to match min novel count setting.
             #       The polyA and TSS are reconfigured here according to their min settings under MERGE mode.
 
-            if LRAA_Globals.LRAA_MODE == "MERGE" and Splice_graph._is_pooled_input(
-                transcript
-            ):
-                merge_TSS_counter = pooled_TSS_counter
-                merge_PolyA_counter = pooled_PolyA_counter
-            else:
-                merge_TSS_counter = TSS_evidence_counter
-                merge_PolyA_counter = PolyA_evidence_counter
+            merge_TSS_counter = TSS_evidence_counter
+            merge_PolyA_counter = PolyA_evidence_counter
 
             if transcript.has_annotated_TSS():
                 TSS_coord = trans_lend if orient == "+" else trans_rend
@@ -1815,19 +1802,6 @@ class Splice_graph:
         # comes from reads (+ the --polyA_known veto reprieve) and TSS from reads.
         seed_input_boundaries = quant_mode or (LRAA_Globals.LRAA_MODE == "MERGE")
 
-        if pooled_TSS_counter:
-            Splice_graph._fold_in_pooled_site_support(
-                TSS_evidence_counter,
-                pooled_TSS_counter,
-                LRAA_Globals.config["max_dist_between_alt_TSS_sites"],
-            )
-        if pooled_PolyA_counter:
-            Splice_graph._fold_in_pooled_site_support(
-                PolyA_evidence_counter,
-                pooled_PolyA_counter,
-                LRAA_Globals.config["max_dist_between_alt_polyA_sites"],
-            )
-
         if overhang_candidates:
             self._add_recurrent_overhang_fracture_points(
                 overhang_candidates, TSS_evidence_counter, PolyA_evidence_counter
@@ -1856,47 +1830,6 @@ class Splice_graph:
 
         return
 
-    @staticmethod
-    def _is_pooled_input(transcript):
-        """True for a model from the merge's --pooled_gtf (the all-cells run)."""
-        try:
-            return transcript.get_meta().get("merge_input_role") == "pooled"
-        except Exception:
-            return False
-
-    @staticmethod
-    def _fold_in_pooled_site_support(evidence_counter, pooled_counter, window):
-        """Add the pooled GTF's boundary support to the per-cluster support, as a residual.
-
-        The per-cluster GTFs and the pooled GTF were built from largely the same reads,
-        so summing them would count each read about twice. Instead, each pooled site
-        (strongest first) claims the per-cluster support not yet claimed within `window`
-        -- the distance aggregate_sites_within_window later pools over -- and adds only
-        what it has beyond that. A window's support therefore ends up near the larger of
-        the two, not their sum: the pooled run fills in sites the clusters, each at a
-        fraction of the depth, did not call, without inflating sites they did.
-        """
-
-        remaining = dict(evidence_counter)
-        cluster_coords = sorted(remaining)
-
-        for coord, pooled_count in sorted(
-            pooled_counter.items(), key=lambda kv: (-kv[1], kv[0])
-        ):
-            lo = bisect.bisect_left(cluster_coords, coord - window)
-            hi = bisect.bisect_right(cluster_coords, coord + window)
-            # nearest per-cluster support is claimed first
-            nearby = sorted(cluster_coords[lo:hi], key=lambda c: (abs(c - coord), c))
-            need = pooled_count
-            for c in nearby:
-                if need <= 0:
-                    break
-                take = min(need, remaining[c])
-                remaining[c] -= take
-                need -= take
-            if need > 0:
-                evidence_counter[coord] += need
-
     def _add_recurrent_overhang_fracture_points(
         self, candidates, TSS_evidence_counter, PolyA_evidence_counter
     ):
@@ -1917,13 +1850,7 @@ class Splice_graph:
         side and intron chain and split into groups whose neighbours lie within half the
         window; each chain end yields at most one fracture point, from its group with the
         most distinct source GTFs, and only when that group has at least
-        merge_overhang_min_sources of them -- or includes an end from the pooled GTF
-        (--pooled_gtf). The pooled run assembled from all reads at once, with its graph
-        fractured at input transcript bounds, so a model it kept with such an end is a
-        structure it already resolved; requiring other inputs to repeat it would let the
-        merge undo it.
-        (Agreement between the pooled GTF and one cluster is not counted as a second
-        source: the per-cluster runs were guided by the pooled models' ends.) The point is the
+        merge_overhang_min_sources of them. The point is the
         densest end (most ends within merge_overhang_density_radius), and of the ends in
         that radius the one nearest their median, so it is always a coordinate some input
         asserted and outlying ends do not pull it.
@@ -1950,7 +1877,6 @@ class Splice_graph:
             intron_tree[intron_lend : intron_rend + 1] = (intron_lend, intron_rend)
 
         groups = defaultdict(set)  # (side, intron chain) -> {(coord, source)}
-        pooled_sources = set()
         for transcript, exon_segments, orient in candidates:
             segs = sorted(exon_segments)
             chain = tuple(
@@ -1961,8 +1887,6 @@ class Splice_graph:
             except Exception:
                 meta = {}
             source = str(meta.get("source_gtf", transcript.get_transcript_id()))
-            if Splice_graph._is_pooled_input(transcript):
-                pooled_sources.add(source)
 
             for side in ("left", "right"):
                 if side == "left":
@@ -2009,10 +1933,7 @@ class Splice_graph:
             # whichever stray pair of inputs reached furthest. Keep the group most
             # sources agree on (then more ends, then the tighter span).
             def qualifies(cluster):
-                sources = {src for _, src in cluster}
-                return len(sources - pooled_sources) >= min_sources or bool(
-                    sources & pooled_sources
-                )
+                return len({src for _, src in cluster}) >= min_sources
 
             def group_rank(cluster):
                 span = cluster[-1][0] - cluster[0][0]

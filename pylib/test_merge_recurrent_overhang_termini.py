@@ -15,11 +15,6 @@ among them (13 of 14 clusters).
 The fix fractures the merge graph at such a terminus when at least
 merge_overhang_min_sources source GTFs carry the chain with an end in one alt-site window.
 A model ending inside the other model's exon is still a partial model and still absorbed.
-
-The pooled (all-cells) GTF, passed as --pooled_gtf, is a structure source in its own
-right: its alternative terminal exons fracture the merge graph without needing a second
-source, and its TSS/PolyA read counts are counted only beyond the per-cluster support
-around a site, since the two were built from largely the same reads.
 """
 
 import os
@@ -80,13 +75,11 @@ def _gtf(path, models):
     return str(path)
 
 
-def _merge_records(tmp_path, gtfs, pooled=None):
+def _merge_records(tmp_path, gtfs):
     """(exons, transcript attributes) per merged model."""
     out = str(tmp_path / "merged.gtf")
     cmd = [sys.executable, MERGE_SCRIPT, "--genome", _genome(tmp_path), "--CPU", "1", "--gtf"]
     cmd += gtfs + ["--output_gtf", out]
-    if pooled is not None:
-        cmd += ["--pooled_gtf", pooled]
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(tmp_path))
     assert result.returncode == 0, result.stderr[-3000:]
     exons, attrs = {}, {}
@@ -102,8 +95,8 @@ def _merge_records(tmp_path, gtfs, pooled=None):
     return [(sorted(exons[t]), attrs.get(t, "")) for t in exons]
 
 
-def _merge(tmp_path, gtfs, pooled=None):
-    return [e for e, _ in _merge_records(tmp_path, gtfs, pooled)]
+def _merge(tmp_path, gtfs):
+    return [e for e, _ in _merge_records(tmp_path, gtfs)]
 
 
 def _chain(exons):
@@ -162,26 +155,16 @@ def test_nearby_alt_ends_collapse_to_one_model(tmp_path):
     assert 1396 <= alt[0][0][0] <= 1404, alt
 
 
-def test_pooled_alt_first_exon_is_kept_without_a_second_source(tmp_path):
-    # one source is enough when it is the pooled run: it resolved that end at full depth
-    gtfs = [
-        _gtf(tmp_path / "c0.gtf", [("c0:container", CONTAINER), ("c0:early", EARLY)]),
-        _gtf(tmp_path / "c1.gtf", [("c1:container", CONTAINER)]),
-    ]
-    pooled = _gtf(tmp_path / "pooled.gtf", [("p:container", CONTAINER), ("p:alt", ALT_FIRST)])
-    alt = _starting_in(_merge(tmp_path, gtfs, pooled), 1300, 1499)
-    assert len(alt) == 1 and alt[0][0][0] == 1400, alt
-
-
-def test_pooled_and_one_cluster_alt_end_is_not_two_votes_but_is_kept(tmp_path):
-    # kept because the pooled model has it, with the end at an asserted coordinate
-    gtfs = [
-        _gtf(tmp_path / "c0.gtf", [("c0:container", CONTAINER), ("c0:early", EARLY)]),
-        _gtf(tmp_path / "c1.gtf", [("c1:alt", [(1402, 1700), (2000, 2300), (2600, 2800)])]),
-    ]
+def test_pooled_gtf_is_refused_with_a_message(tmp_path):
+    # --pooled_gtf went with cluster-guided single-cell discovery (after v0.54.0)
+    gtfs = [_gtf(tmp_path / f"c{i}.gtf", [(f"c{i}:container", CONTAINER)]) for i in (1, 2)]
     pooled = _gtf(tmp_path / "pooled.gtf", [("p:alt", ALT_FIRST)])
-    alt = _starting_in(_merge(tmp_path, gtfs, pooled), 1300, 1499)
-    assert len(alt) == 1 and alt[0][0][0] in (1400, 1402), alt
+    cmd = [sys.executable, MERGE_SCRIPT, "--genome", _genome(tmp_path), "--CPU", "1",
+           "--gtf"] + gtfs + ["--pooled_gtf", pooled, "--output_gtf", str(tmp_path / "m.gtf")]
+    result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(tmp_path))
+    assert result.returncode != 0
+    assert "--pooled_gtf was removed" in result.stderr + result.stdout, result.stderr[-2000:]
+    assert not os.path.exists(tmp_path / "m.gtf")
 
 
 def _tss_read_count(attrs):
@@ -195,38 +178,24 @@ def _container_record(records):
     return hits[0]
 
 
-def test_pooled_tss_support_is_not_summed_with_the_clusters(tmp_path):
-    # clusters: 10 + 10 reads at the TSS; pooled: 25 reads two bases away. Largely the
-    # same reads, so the merged site carries 25 (the larger), not 45 (the sum).
-    tss_model = [(1002, 1200)] + CONTAINER[1:]
-    gtfs = [
-        _gtf(tmp_path / "c1.gtf", [("c1:container", CONTAINER, 10)]),
-        _gtf(tmp_path / "c2.gtf", [("c2:container", CONTAINER, 10)]),
-    ]
-    pooled = _gtf(tmp_path / "pooled.gtf", [("p:container", tss_model, 25)])
-    exons, attrs = _container_record(_merge_records(tmp_path, gtfs, pooled))
-    assert 'TSS "True"' in attrs, attrs
-    assert _tss_read_count(attrs) == 25, attrs
-
-
-def test_pooled_tss_below_cluster_support_adds_nothing(tmp_path):
+def test_tss_support_adds_across_inputs(tmp_path):
+    # every input's site support counts in full: 30 + 10 + 35
     gtfs = [
         _gtf(tmp_path / "c1.gtf", [("c1:container", CONTAINER, 30)]),
         _gtf(tmp_path / "c2.gtf", [("c2:container", CONTAINER, 10)]),
+        _gtf(tmp_path / "c3.gtf", [("c3:container", CONTAINER, 35)]),
     ]
-    pooled = _gtf(tmp_path / "pooled.gtf", [("p:container", CONTAINER, 35)])
-    exons, attrs = _container_record(_merge_records(tmp_path, gtfs, pooled))
-    assert _tss_read_count(attrs) == 40, attrs
+    exons, attrs = _container_record(_merge_records(tmp_path, gtfs))
+    assert _tss_read_count(attrs) == 75, attrs
     assert exons[0][0] == 1000, exons
 
 
-def test_pooled_tss_no_cluster_called_is_carried_in_full(tmp_path):
+def test_tss_called_by_one_input_is_carried_in_full(tmp_path):
     gtfs = [
         _gtf(tmp_path / "c1.gtf", [("c1:container", CONTAINER)]),
-        _gtf(tmp_path / "c2.gtf", [("c2:container", CONTAINER)]),
+        _gtf(tmp_path / "c2.gtf", [("c2:container", CONTAINER, 12)]),
     ]
-    pooled = _gtf(tmp_path / "pooled.gtf", [("p:container", CONTAINER, 12)])
-    exons, attrs = _container_record(_merge_records(tmp_path, gtfs, pooled))
+    exons, attrs = _container_record(_merge_records(tmp_path, gtfs))
     assert 'TSS "True"' in attrs, attrs
     assert _tss_read_count(attrs) == 12, attrs
 

@@ -134,7 +134,7 @@ def main():
         f"rg_chunked: ref_FSM_reads equal the unchunked run's for all {len(shared)} shared reference chains",
     )
 
-    # 2. guided by run 1's LRAA GTF: only its True chains are references, pooled counts carried
+    # 2. guided by run 1's LRAA GTF: only its True chains are references, its counts carried
     rg_true = {c for c, v in chain_to(rg, "ref_splice_pattern").items() if v == "True"}
     guided = read_models("run_guided/guided.LRAA.ref-guided.gtf")
     g_flag = chain_to(guided, "ref_splice_pattern")
@@ -145,7 +145,7 @@ def main():
     g_reads = chain_to(guided, "ref_FSM_reads")
     check(
         g_reads and all(g_reads[c] == plain[c] for c in g_reads),
-        f"guided: ref_FSM_reads are the guide's (pooled) counts for all {len(g_reads)} reference chains",
+        f"guided: ref_FSM_reads are the guide's counts for all {len(g_reads)} reference chains",
     )
 
     # 3-5. an LRAA guide without the attributes

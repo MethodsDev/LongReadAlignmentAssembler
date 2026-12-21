@@ -1,6 +1,6 @@
 # Reference identity in ref-guided runs (v0.50.0): the splice_hash / ref_splice_pattern /
-# ref_FSM_reads / ref_supported GTF attributes, guiding a run with an LRAA GTF (as the
-# single-cell cluster runs are guided by the init GTF), the merge carrying the flags, and
+# ref_FSM_reads / ref_supported GTF attributes, guiding a run with an LRAA GTF, the merge
+# carrying the flags, and
 # the refusal of an LRAA guide without them. SIRV simulated reads (testing/sirvs/data);
 # each run takes seconds. check_ref_identity.py asserts properties, not a golden GTF.
 
@@ -29,8 +29,7 @@ run_rg_chunked/done:
 	cd run_rg_chunked && ../$(LRAA) $(RUN) --gtf ../$(D)/SIRVs1-7.annot.half.gtf --chunk --output_prefix rg > run.log 2>&1
 	touch $@
 
-# 2. guided by run 1's GTF, as a cluster run is guided by the init GTF: the pooled
-#    ref_FSM_reads come from the guide
+# 2. guided by run 1's GTF: the ref_FSM_reads come from the guide
 run_guided/done: run_rg/done
 	rm -rf run_guided; mkdir -p run_guided
 	cd run_guided && ../$(LRAA) $(RUN) --gtf ../run_rg/rg.LRAA.ref-guided.gtf --no_chunk --output_prefix guided > run.log 2>&1
@@ -67,18 +66,18 @@ run_unflagged_quant/done: unflagged.gtf
 	cd run_unflagged_quant && ../$(LRAA) $(RUN) --gtf ../unflagged.gtf --quant_only --no_chunk --output_prefix quant > run.log 2>&1
 	touch $@
 
-# 6. the cross-cluster merge: run 2's GTF as a cluster GTF, run 1's as --pooled_gtf
+# 6. the merge of runs 1 and 2
 run_merge/done: run_rg/done run_guided/done
 	rm -rf run_merge; mkdir -p run_merge
 	cd run_merge && ../$(MERGE) --genome ../$(D)/SIRVs1-7.genome.fa --gtf ../run_guided/guided.LRAA.ref-guided.gtf \
-	    --pooled_gtf ../run_rg/rg.LRAA.ref-guided.gtf --output_gtf merged.gtf > merge.log 2>&1
+	    ../run_rg/rg.LRAA.ref-guided.gtf --output_gtf merged.gtf > merge.log 2>&1
 	touch $@
 
 # 7. the merge refuses unflagged LRAA inputs (must fail)
 run_merge_unflagged/done: unflagged.gtf run_guided/done
 	rm -rf run_merge_unflagged; mkdir -p run_merge_unflagged
 	cd run_merge_unflagged && ! ../$(MERGE) --genome ../$(D)/SIRVs1-7.genome.fa --gtf ../run_guided/guided.LRAA.ref-guided.gtf \
-	    --pooled_gtf ../unflagged.gtf --output_gtf merged.gtf > merge.log 2>&1
+	    ../unflagged.gtf --output_gtf merged.gtf > merge.log 2>&1
 	touch $@
 
 # 8. the Terra merge task's own command (LRAA-merge_gtfs_from_sample_set.wdl, rendered

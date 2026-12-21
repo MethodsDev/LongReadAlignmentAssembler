@@ -3,8 +3,7 @@
 """Reference identity of models in ref-guided runs.
 
 Three things the filters need to know about a model besides its reads, all written to the
-output GTF so a run guided by that GTF (a cluster run guided by the pooled init GTF) and
-the cross-cluster merge can carry them forward:
+output GTF so a run guided by that GTF and a merge of such GTFs can carry them forward:
 
 - which guide models stand for reference transcripts (validate_guide_transcripts): a
   reference annotation, or an LRAA-produced GTF whose rows carry their own call;
@@ -246,8 +245,9 @@ def assign_ref_supported_monoexonic(transcripts, guide_transcripts):
 def pooled_ref_FSM_reads_from_guides(guide_transcripts):
     """{splice_hash: ref_FSM_reads} carried by the guide's reference-chain rows.
 
-    An LRAA guide written with these counts (the init GTF guiding a cluster run) has
-    already counted its reference chains over the pooled reads, which is the question
+    An LRAA guide written with these counts (e.g. a whole library's GTF guiding a run
+    over part of its reads) has already counted its reference chains over all the
+    library's reads, which is the question
     the reprieve asks: is this annotated chain real in the sample. Returns None when any
     reference-chain guide row lacks the count (a reference annotation never carries it),
     and the caller then scans its own bam.

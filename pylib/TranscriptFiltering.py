@@ -1673,10 +1673,10 @@ def prune_contained_truncations_structural(transcripts, contig_strand, end_toler
     are applied, and only to 5' truncations. A model j with no TSS node is absorbed into
     a model i of the same gene when j's intron chain and exons (TSS/PolyA nodes trimmed)
     lie inside i's path and j has no PolyA node or i's PolyA node. These are the
-    structural cases that prune_likely_degradation_products applies in every per-cluster
-    run regardless of read counts. The merge needs them again because a
-    cluster in which the container is weak or absent has nothing to absorb the truncation
-    into, while the container is built in other clusters or the pooled run. The
+    structural cases that prune_likely_degradation_products applies in every input
+    run regardless of read counts. The merge needs them again because an
+    input in which the container is weak or absent has nothing to absorb the truncation
+    into, while the container is built in other inputs. The
     expression test (max_rel_frac_expr_alt_compat_contained) and the dominance test
     (max_frac_alt_terminal_feature_absorbable) are not applied: in a merge a node's
     support counts asserting input models, not reads. A model with its own TSS node is

@@ -485,7 +485,7 @@ def run_mismapping_filter(
     exempt_contigs: contigs whose models are carried forward untouched. Oversimplify
     contigs (e.g. chrM) hold reference models copied forward regardless of the reads,
     so a coverage-driven filter must not touch them: doing so removes DIFFERENT models
-    in different cluster-guided inputs, and merge_LRAA_GTFs then refuses to merge an
+    in different merge inputs, and merge_LRAA_GTFs then refuses to merge an
     oversimplified contig whose per-input record sets disagree. Same reasoning as the
     read floor _run_oversimplify_best_overlap already declines to apply.
     """

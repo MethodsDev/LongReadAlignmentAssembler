@@ -331,14 +331,14 @@ class _FakeTranscript:
         return "t"
 
 
-def _fake_names(src, tid, span, pooled=0, k=2):
+def _fake_names(src, tid, span, k=2):
     return [
-        f"fake_for_merge|src={src}|tid={tid}|flags=-|n={k}|uid={i}|span={span}|pooled={pooled}"
+        f"fake_for_merge|src={src}|tid={tid}|flags=-|n={k}|uid={i}|span={span}"
         for i in range(1, k + 1)
     ]
 
 
-def test_source_ends_count_each_model_once_and_pooled_as_residual():
+def test_source_ends_count_each_model_once():
     from LRAA import own_chain_source_model_ends
 
     chain = [(200, 300)]
@@ -346,12 +346,15 @@ def test_source_ends_count_each_model_once_and_pooled_as_residual():
         [
             _FakeMP(chain, _fake_names("a.gtf", "t1", "100-500")),
             _FakeMP(chain, _fake_names("b.gtf", "t2", "150-500")),
-            _FakeMP(chain, _fake_names("p.gtf", "t3", "101-700", pooled=1)),
+            # every input counts in full, with an end 1 bp from another input's
+            _FakeMP(chain, _fake_names("p.gtf", "t3", "101-700")),
+            # the same model again (more fake reads): still one entry
+            _FakeMP(chain, _fake_names("a.gtf", "t1", "100-500")),
             _FakeMP([(200, 300), (350, 400)], _fake_names("c.gtf", "t4", "10-900")),
         ]
     )
     ends = own_chain_source_model_ends(t, chain)
-    assert sorted(ends, key=str) == sorted([(100, 500), (150, 500), (None, 700)], key=str)
+    assert sorted(ends) == [(100, 500), (101, 700), (150, 500)]
 
 
 def test_merge_end_keys_default_on():
@@ -458,13 +461,13 @@ def test_collapse_identical_models_keeps_the_evidence():
     assert a.mps == ["m1", "m2"]
 
 
-def test_source_end_coords_include_pooled_and_every_chain():
+def test_source_end_coords_include_every_chain():
     from LRAA import source_model_end_coords
 
     t = _FakeTranscript(
         [
             _FakeMP([(200, 300)], _fake_names("a.gtf", "t1", "100-500")),
-            _FakeMP([(200, 300)], _fake_names("p.gtf", "t2", "101-700", pooled=1)),
+            _FakeMP([(200, 300)], _fake_names("p.gtf", "t2", "101-700")),
             _FakeMP([(350, 400)], _fake_names("b.gtf", "t3", "10-900")),
             _FakeMP([(350, 400)], ["reftranscript:x", "read1"]),
         ]

@@ -342,20 +342,21 @@ config = {
     #   SIRVs, Arabidopsis   inactive; output identical
     #   simulation
     "prune_uncapped_alt_TSS": True,
-    # Cluster-guided runs (each cluster's reads, guided by the pooled run's gtf): a
+    # Guided runs over a subset of a library's reads, guided by the whole library's LRAA
+    # gtf (e.g. one cell cluster's reads): a
     # read-defined TSS that is NEW -- not within max_dist_between_alt_TSS_sites of a
     # guide transcript's 5' end -- is admitted only with the cap signature: at least
     # min_new_TSS_capped_reads capped and min_TSS_cap_frac of its
-    # min_TSS_cap_informative_reads or more informative reads. A cluster's sparse
-    # reads otherwise turn every 5' truncation pile-up into a site, and the merged
-    # catalog keeps any site one cluster calls. Sites the guide has were judged on the
-    # pooled reads (prune_uncapped_alt_TSS there). Inactive where the library shows no
+    # min_TSS_cap_informative_reads or more informative reads. Sparse subset reads
+    # otherwise turn every 5' truncation pile-up into a site, and a merge of such runs
+    # keeps any site one of them calls. Sites the guide has were judged on all the
+    # library's reads (prune_uncapped_alt_TSS there). Inactive where the library shows no
     # cap signature, like the pruning. Only guide 5' ends with TSS "True" count.
     #
-    # OFF here because LRAA cannot tell a cluster's discovery run from any other guided
-    # run; on, it would gate every non-guide TSS of a ref-guided bulk run too.
-    # LRAA-singlecell.wdl turns it on for the per-cluster discovery runs
-    # (cluster_config_update_json). MEASURED, FTD chr19 ref-guided cluster-guided path:
+    # OFF here because LRAA cannot tell a subset run from any other guided run; on, it
+    # would gate every non-guide TSS of a ref-guided bulk run too. No workflow sets it
+    # since cluster-guided single-cell discovery, which turned it on for its per-cluster
+    # runs, was removed after v0.54.0. MEASURED there, FTD chr19 ref-guided:
     # merged catalog TSS 867 -> 713, in CAGE 47.6 -> 59.2%, neuron "downstream TSS"
     # switch sites 13 -> 0.
     "require_cap_for_new_TSS": False,
@@ -843,7 +844,7 @@ config = {
     # veto (--polyA_known; BED or GTF). When set, it REPLACES the reference-annotation
     # 3' ends as the endorsement source for spare_polyA_veto_at_known_3prime. None =>
     # fall back to the --gtf reference termini, EXCLUDING any flagged InternalPriming.
-    # The exclusion is what stops a de-novo guide (e.g. the cluster-guided init GTF)
+    # The exclusion is what stops a de-novo guide (an LRAA GTF from an earlier run)
     # from endorsing its own A-rich internal-priming termini and re-blessing them as
     # PolyA sites -- a single de-novo run vetoes them, but a guided run keyed on the
     # init GTF's transcript ends would otherwise spare them "on reference agreement".
@@ -881,8 +882,8 @@ config = {
     # ref_splice_pattern on multi-exon models, and ref_FSM_reads on reference-chain ones.
     # A guide GTF written by LRAA (column 2 "LRAA") contributes as reference chains only
     # its rows flagged ref_splice_pattern "True", and supplies their ref_FSM_reads, so a
-    # cluster run guided by the pooled init GTF decides on the pooled counts; the merge
-    # carries the flag and the maximum count. WHY: the v0.48.0 5' end rule moves annotated
+    # run over part of a library guided by the whole library's GTF decides on the whole
+    # library's counts; the merge carries the flag and the maximum count. WHY: the v0.48.0 5' end rule moves annotated
     # 5' ends, which broke path containment and dropped read-supported reference chains in
     # sc ref-guided runs; a chain no read carries is not kept on the annotation's word
     # alone. False restores the v0.49.0 containment reprieve and writes none of the
@@ -1535,6 +1536,6 @@ SYNTHETIC_READ_IDS = set()
 
 # Barcodes accepted as real cells, from --cell_list. Empty means no list was given,
 # in which case the supporting-cell filter trusts every barcode in the BAM, which
-# is only safe when the BAM was already restricted to called cells (as the
-# cluster-guided partitioner does).
+# is only safe when the BAM was already restricted to called cells (as
+# util/sc/partition_bam_by_cell_cluster.py does).
 CELL_ROSTER = set()

@@ -982,8 +982,8 @@ def main():
         type=str,
         default=None,
         help="OPTIONAL pre-normalized BAM used ONLY to estimate the first-pass "
-        "theta the final read assignment is apportioned by. For the single-cell "
-        "cluster-guided shape: --bam_for_sg is ONE splice graph shared by every "
+        "theta the final read assignment is apportioned by. For per-cluster "
+        "quantification (WDL/LRAA_quant_by_cluster.wdl): --bam_for_sg is ONE splice graph shared by every "
         "cluster, so pass 1 taken over it estimates abundances from POOLED "
         "evidence and couples every cluster's ambiguous-read apportionment to "
         "every other cluster's expression. This names the cluster's OWN "
@@ -1377,8 +1377,7 @@ def main():
         "cell-clusters file's first column is accepted). Restricts the "
         "supporting-cell filter to these barcodes, so empty droplets and ambient "
         "barcodes present in the BAM inflate neither the roster nor a model's "
-        "apparent prevalence. In cluster-guided analysis, supply the barcodes of the "
-        "cluster being analyzed.",
+        "apparent prevalence.",
     )
 
     config_group.add_argument(
@@ -5931,9 +5930,9 @@ def _run_oversimplify_best_overlap(
     GTF. EVERY supplied transcript is reported, whatever the reads did: on an
     oversimplified contig the annotation is carried forward, not rediscovered, so the
     model set is a property of the input annotation and must not vary with coverage.
-    A cluster-guided run merges one gtf per cluster and merge_LRAA_GTFs refuses to
-    carry forward an oversimplified contig whose inputs disagree about it -- so a
-    read floor here turns a sparsely covered cluster into a failed merge.
+    merge_LRAA_GTFs refuses to carry forward an oversimplified contig whose inputs
+    disagree about it -- so a read floor here turns a sparsely covered input (one
+    sample or cell cluster of a multi-run merge) into a failed merge.
 
     A model no read reached still gets its quant row, carrying zero.
     Quant-only and ref-guided discovery therefore get the same model set here; the
@@ -6242,9 +6241,9 @@ def _run_oversimplify_aggregate(
     # Emitted whether or not any read reached it. The aggregate is a STRUCTURAL
     # feature of an oversimplified contig -- one per contig and strand, named for
     # them -- so its existence is a property of the run's scope, not of coverage.
-    # A cluster-guided run merges one gtf per cluster and merge_LRAA_GTFs refuses an
-    # oversimplified contig its inputs disagree about, so a cluster that happens to
-    # have no reads on a strand must still carry that strand's model.
+    # merge_LRAA_GTFs refuses an oversimplified contig its inputs disagree about, so an
+    # input run that happens to have no reads on a strand must still carry that
+    # strand's model.
     #
     # Safe to do unconditionally only because scope is now explicit: a strand-split
     # bam declares its orientation in its header and the opposite-strand job is no

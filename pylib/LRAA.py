@@ -349,12 +349,10 @@ def own_chain_source_model_ends(transcript, own_chain=None):
 
     One entry per input model, however many fake reads carry it: every model has the
     same k fake reads, so counted per read a single model would out-vote itself into a
-    peak. A --pooled_gtf model's end counts only where no cluster model has an end within
-    2 bp, per side (None on that side), since the pooled run saw the same reads (the rule
-    _fold_in_pooled_site_support applies to site support). own_chain (sorted intron
-    tuples) limits this to the evidence multipaths with exactly that chain.
+    peak. own_chain (sorted intron tuples) limits this to the evidence multipaths with
+    exactly that chain.
     """
-    cluster, pooled = {}, {}
+    models = {}
     for mp in transcript.get_multipaths_evidence_assigned():
         if own_chain is not None and sorted(i.get_coords() for i in mp.get_introns()) != own_chain:
             continue
@@ -363,23 +361,13 @@ def own_chain_source_model_ends(transcript, own_chain=None):
                 continue
             fields = dict(tok.split("=", 1) for tok in rn.split("|")[1:] if "=" in tok)
             lend, rend = fields["span"].split("-")
-            key = (fields["src"], fields["tid"])
-            target = pooled if fields.get("pooled") == "1" else cluster
-            target[key] = (int(lend), int(rend))
-    ends = list(cluster.values())
-    lends = [l for l, _ in ends]
-    rends = [r for _, r in ends]
-    for lend, rend in pooled.values():
-        keep_l = lend if not any(abs(lend - x) <= 2 for x in lends) else None
-        keep_r = rend if not any(abs(rend - x) <= 2 for x in rends) else None
-        ends.append((keep_l, keep_r))
-    return ends
+            models[(fields["src"], fields["tid"])] = (int(lend), int(rend))
+    return list(models.values())
 
 
 def source_model_end_coords(transcript):
     """Merge mode: (lends, rends) of every input model behind a merged isoform, from the
-    fake reads' names. All of them, --pooled_gtf models included: a pooled model ending at
-    a site supports that site, so the discount of own_chain_source_model_ends is not wanted.
+    fake reads' names.
     """
     lends, rends = set(), set()
     for mp in transcript.get_multipaths_evidence_assigned():
@@ -2541,7 +2529,7 @@ class LRAA:
         # (aggregate_sites_within_window), but the half-window trim left a model with no
         # boundary call of its own, ending 26-50 bp beyond a site, as a separate model
         # beside the site-anchored one: a near-duplicate the merge exists to collapse.
-        # MEASURED (ALS ref-guided scg merge with --pooled_gtf): 2,047 of 2,428 same-chain
+        # MEASURED (ALS ref-guided cluster-guided merge, v0.45.0): 2,047 of 2,428 same-chain
         # model pairs with both ends within 50 bp were such a TSS-less end 26-50 bp
         # upstream of a TSS-anchored model. A model carrying its own call starts or ends
         # on its own node, which refinement leaves alone.
@@ -3593,8 +3581,7 @@ class LRAA:
 
                 # The source model's ends travel in the name, for merge_end_rule_from_sources.
                 src_lend, src_rend = input_transcript.get_coords()
-                pooled_flag = int(meta.get("merge_input_role") == "pooled")
-                span_suffix = f"|span={src_lend}-{src_rend}|pooled={pooled_flag}"
+                span_suffix = f"|span={src_lend}-{src_rend}"
 
                 # Create k distinct fake read names to preserve scoring parity, each carrying n=k
                 fake_read_names = set(
