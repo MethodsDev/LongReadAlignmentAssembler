@@ -128,3 +128,55 @@ def test_a_tracking_from_another_run_is_refused(tmp_path):
     assert result.returncode != 0
     assert "same quantification" in result.stderr
     assert not (tmp_path / "out").exists()
+
+
+def _write_with_removed_isoform(tmp_path):
+    """The pooled quant.expr lacks t9, whose tracking rows remain (LRAA's mismapping filter
+    removes isoforms from the gtf and quant.expr after quantification)."""
+    expr, tracking, clusters = _write_inputs(tmp_path)
+    with gzip.open(tracking, "at") as fh:
+        fh.write("\t".join(["g9", "t9", "hash_t9", "2", "MP90", "AAA^UMI90^m/90",
+                            "1.000000", "1.000000", "1", "1"]) + "\n")
+    return expr, tracking, clusters
+
+
+def test_a_removed_isoform_without_exclusion_is_refused(tmp_path):
+    expr, tracking, clusters = _write_with_removed_isoform(tmp_path)
+    result = _run(tmp_path, expr, tracking, clusters)
+    assert result.returncode != 0
+    assert "t9" in result.stderr
+
+
+def test_excluded_isoform_rows_are_skipped(tmp_path):
+    expr, tracking, clusters = _write_with_removed_isoform(tmp_path)
+    log = tmp_path / "S.mismapping_filter.log"
+    log.write_text("# LRAA alignment-mismapping filter: 1 of 5 models removed, 4 retained\n"
+                   "transcript_id\tgene_id\tdetector\n"
+                   "t9\tg9\tmirror\n")
+    base = tmp_path / "base"
+    base.mkdir()
+    ref_expr, ref_tracking, ref_clusters = _write_inputs(base)
+    assert _run(base, ref_expr, ref_tracking, ref_clusters).returncode == 0
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--tracking", str(tracking), "--quant_expr", str(expr),
+         "--cell_clusters", str(clusters), "--output_prefix", "S", "--output_dir",
+         str(tmp_path / "out"), "--partition_summary", str(tmp_path / "partition.tsv"),
+         "--exclude_transcripts", str(log)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    for f in sorted((base / "out").iterdir()):
+        assert (tmp_path / "out" / f.name).read_text() == f.read_text()
+    assert (tmp_path / "partition.tsv").read_text() == (base / "partition.tsv").read_text()
+
+
+def test_an_excluded_isoform_still_in_quant_expr_is_refused(tmp_path):
+    expr, tracking, clusters = _write_inputs(tmp_path)
+    excl = tmp_path / "excl.txt"
+    excl.write_text("t3\n")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--tracking", str(tracking), "--quant_expr", str(expr),
+         "--cell_clusters", str(clusters), "--output_prefix", "S", "--output_dir",
+         str(tmp_path / "out"), "--exclude_transcripts", str(excl)],
+        capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "same model set" in result.stderr

@@ -4,6 +4,7 @@ import "subwdls/Partition_data_by_chromosome.wdl" as PartByChr
 import "subwdls/LRAA_runner.wdl" as LRAA_runner
 import "subwdls/LRAA_chunk_scatter.wdl" as ChunkScatter
 import "subwdls/LRAA-build_sparse_matrices_from_tracking.wdl" as BuildMatrices
+import "subwdls/LRAA_singlecell_tasks.wdl" as SCTasks
 
 
 workflow LRAA_wf {
@@ -171,9 +172,10 @@ workflow LRAA_wf {
         # already sets TSS_cap_signature.
         Boolean run_TSS_cap_calibration = true
         # INTERNAL PLUMBING: a calibration made elsewhere (its config keys, as JSON).
-        # LRAA-singlecell.wdl passes the init run's to every cluster run, so a
-        # cluster's runs take the library's decision instead of scanning their own
-        # sparse reads. Given, the task only merges it into config_update_json.
+        # A caller running several LRAA_wf calls over parts of one library passes the
+        # first run's, so the later runs take the library's decision instead of
+        # scanning their own sparse reads. Given, the task only merges it into
+        # config_update_json.
         String? internal_cap_calibration_json
         # Whole-genome alignment-mismapping filter, ON BY DEFAULT. Runs once as a
         # dedicated post-merge task (alignment_mismapping_filter) on the merged
@@ -343,7 +345,8 @@ workflow LRAA_wf {
         # Build each contig shard's single-cell sparse matrices alongside that
         # shard's quantification, so the library-wide build becomes a streaming
         # merge instead of one 12 h single-threaded pass over the merged
-        # tracking file. Set by LRAA-singlecell.wdl; meaningless otherwise.
+        # tracking file. single_cell mode turns it on by itself (sc_sparse_from_shards,
+        # with scattering = by_chromosome); meaningless without cell barcodes.
         #
         # by_chromosome ONLY, which since v0.32.0 is also the default for every
         # phase. The partition has to be one a feature cannot straddle, and
@@ -369,8 +372,92 @@ workflow LRAA_wf {
         # reservation and cap only the thread count. The task's comment carries the
         # measurement that puts the knee at 5.
         Int countBamThreads = 5
-        
-        
+
+        # ===== Single-cell mode (single_cell = true) =====
+        #
+        # One LRAA run over the whole library, as for bulk -- de novo, ref-guided
+        # (annot_gtf) or quant-only (quant_only + annot_gtf) -- with reads carrying a
+        # cell barcode (cell_barcode_tag) and UMI (read_umi_tag). After it:
+        #   1. cell x feature sparse matrices (gene, isoform, splice pattern) from the
+        #      run's read tracking; with sc_nucseq, also the gene-body matrices
+        #      (gene_full = spliced + unspliced + ambiguous, and the three parts);
+        #   2. cells and clusters: emptyDrops (enable_filter_good_cells), then Seurat
+        #      on the gene matrix (gene_full with sc_nucseq) -- or the clusters given in
+        #      cell_clusters_tsv, which skip both -- or no clusters (sc_cluster_cells =
+        #      false, and no cell_clusters_tsv);
+        #   3. with clusters, per-cluster pseudobulk: the run's own quant split by the
+        #      cluster of each read's cell (no second quantification, no per-cluster EM),
+        #      one quant.expr per cluster and cluster x gene/isoform count/TPM matrices;
+        #   4. with ref_annot_gtf_source_gene_symbols, gene symbols on the matrices;
+        #   5. the rDNA mask bed (emit_rdna_mask_bed).
+        # Every single-cell input below is ignored unless single_cell is true; with
+        # single_cell false this workflow is the bulk workflow, unchanged.
+        Boolean single_cell = false
+
+        # Single-nucleus libraries (snRNA-seq), mostly unspliced pre-mRNA. Turns on LRAA's
+        # gene_body_counts (as the gene_body_counts input does) and builds the gene-body
+        # matrices; cell filtering and clustering then use gene_full, cells need
+        # min_features_nucseq genes, and variable genes are picked within gene-length
+        # bins. Inputs should be strand-specific. docs/single_nucleus_intronic_gene_counts.md
+        Boolean sc_nucseq = false
+        Int min_features_nucseq = 1000
+        # With sc_nucseq and filtered (called) nuclei, min_features_nucseq is a target, not
+        # a hard floor: when fewer than min_features_nucseq_min_passing_cells nuclei, or
+        # less than min_features_nucseq_min_passing_frac of them, reach it, Seurat uses
+        # their min_features_nucseq_adaptive_quantile of detected genes instead, never
+        # below min_features_nucseq_lower_bound; the value used is in seurat_min_features.
+        Int min_features_nucseq_min_passing_cells = 200
+        Float min_features_nucseq_min_passing_frac = 0.5
+        Float min_features_nucseq_adaptive_quantile = 0.10
+        Int min_features_nucseq_lower_bound = 100
+
+        # Cluster the cells with Seurat. Ignored when cell_clusters_tsv is given.
+        Boolean sc_cluster_cells = true
+        # Your own cell clusters (cell_barcode <tab> cluster, header optional). Given, the
+        # empty-droplet filter and Seurat are skipped and these clusters are used for the
+        # per-cluster pseudobulk.
+        File? cell_clusters_tsv
+
+        # Empty-droplet filter (emptyDrops) before clustering. filter_seed is its Monte
+        # Carlo seed, separate from Seurat's seed below.
+        Boolean enable_filter_good_cells = true
+        Float fdr_threshold = 0.01
+        Int? lower_threshold
+        Int filter_seed = 1
+
+        # Seurat clustering
+        Int min_cells = 10
+        Int min_features = 1000
+        Float percent_mt_max = 20.0
+        String mt_pattern = "^(MT-|mt-|g:(chrM|MT|M):)"
+        Int npcs = 12
+        Float resolution = 0.6
+        Int n_variable_features = 2000
+        Int seed = 1
+
+        # Reference annotation the gene symbols are taken from (gffcompare against the
+        # run's gtf, or against annot_gtf in quant-only mode).
+        File? ref_annot_gtf_source_gene_symbols
+
+        # The rDNA mask LRAA uses for referenceGenome (output rdna_mask_bed), for the
+        # differential site-usage utilities (util/sc/site_usage/, --rdna_mask_bed). One
+        # small task (minimap2, about 1.5 min and 14 GB for GRCh38). Default settings only:
+        # a run whose config_update changes the rdna_mask_* keys masks differently.
+        Boolean emit_rdna_mask_bed = true
+
+        # Build the cell matrices per contig shard, alongside quantification, and merge
+        # them, instead of one single-threaded pass over the merged tracking file.
+        # Measured on VILLAGE 2493-NPC (1.78 B tracking rows): the single pass took 12.48 h
+        # at ~100 GiB, the shards 555 s at 3.29 GiB each plus a 0.72 h merge at 7.22 GiB,
+        # identical output. Applies with scattering = "by_chromosome" only; "off" has no
+        # shards and uses the library-wide build.
+        Boolean sc_sparse_from_shards = true
+        String sparseMatrixCsvEngine = "direct"
+        Int sparseMatrixGzipLevel = 1
+        # PROVISIONAL -- see LRAA-build_sparse_matrices_from_tracking.wdl.
+        Int memoryGBbuildSparseMatrices = 64
+        Int memoryGBFilterCells = 32
+        Int memoryGBSeurat = 32
     }
 
     # Memory, one rule per shape of run.
@@ -411,6 +498,11 @@ workflow LRAA_wf {
     Boolean scatter_by_chromosome = (scattering == "by_chromosome")
     Boolean scatter_by_chunk = (scattering == "by_chunk")
     Boolean run_without_splitting = (scattering == "off")
+    # LRAA's gene_body_counts: asked for directly, or by single-nucleus mode.
+    Boolean gene_body_counts_run = gene_body_counts || (single_cell && sc_nucseq)
+    # Per-shard single-cell matrices: asked for directly, or by single-cell mode when
+    # the run is scattered by chromosome (the only mode that has contig shards).
+    Boolean build_sc_shards_run = build_sc_sparse_shards || (single_cell && sc_sparse_from_shards && scatter_by_chromosome)
     String LRAA_output_suffix = if !defined(annot_gtf) && !quant_only then "LRAA.ref-free" else if defined(annot_gtf) && !quant_only then "LRAA.ref-guided" else "LRAA.quant-only"
     String LRAA_output_prefix = sample_id + "." + LRAA_output_suffix
 
@@ -494,7 +586,7 @@ workflow LRAA_wf {
                 polyA_known = polyA_known,
                 no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                 config_update_json = effective_config_update_json,
-                gene_body_counts = gene_body_counts,
+                gene_body_counts = gene_body_counts_run,
                 quant_only = quant_only,
                 HiFi = HiFi,
                 min_mapping_quality = min_mapping_quality,
@@ -683,7 +775,7 @@ workflow LRAA_wf {
                     no_EM = no_EM,
                     no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                     config_update_json = effective_config_update_json,
-                    gene_body_counts = gene_body_counts,
+                    gene_body_counts = gene_body_counts_run,
                     retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                     rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
                     cell_barcode_tag = cell_barcode_tag,
@@ -705,7 +797,7 @@ workflow LRAA_wf {
             # this shard's quantification finishes and overlap the other shards
             # still running. Gathering the tracking files first and scattering
             # again would put a barrier here and lose exactly that.
-            if (build_sc_sparse_shards) {
+            if (build_sc_shards_run) {
                 call BuildMatrices.sc_build_shard_sparse as sc_shard_sparse {
                     input:
                         shard_name = "shard_" + contig_index,
@@ -734,7 +826,7 @@ workflow LRAA_wf {
 
         # One sidecar per shard; a read belongs to one contig, so they concatenate.
         # The task refuses a shard set with any sidecar missing.
-        if (gene_body_counts) {
+        if (gene_body_counts_run) {
             call mergeGeneBodyTracking {
                 input:
                     geneBodyTrackingFiles = select_all(LRAA_scatter.LRAA_gene_body_tracking),
@@ -798,7 +890,7 @@ workflow LRAA_wf {
                 no_EM = no_EM,
                 no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                 config_update_json = effective_config_update_json,
-                gene_body_counts = gene_body_counts,
+                gene_body_counts = gene_body_counts_run,
                 retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                 rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
                 cell_barcode_tag = cell_barcode_tag,
@@ -838,9 +930,8 @@ workflow LRAA_wf {
     # NOT SET UP WHEN internal_chunk_plan WAS SUPPLIED, and this is a cost decision
     # as much as a semantic one. A supplied plan REPLACES selection in every shard,
     # so gathering afterwards returns a copy of the file the caller already holds --
-    # and this workflow is called once per cluster per phase by
-    # LRAA-cell_cluster_guided.wdl, so on a ~29-cluster run that would be ~87 tasks
-    # producing ~87 copies of one input. The value here is the case where NO plan
+    # and a caller that runs this workflow once per cluster (LRAA_quant_by_cluster.wdl)
+    # would get one copy per call. The value here is the case where NO plan
     # was supplied and the run picked its own cuts, which until now could not be
     # handed to anything.
     #
@@ -896,8 +987,206 @@ workflow LRAA_wf {
 
     # Three producers, as for the tracking file. select_first so that a run asked for
     # gene-body counts that comes back without them fails here, not downstream.
-    if (gene_body_counts) {
+    if (gene_body_counts_run) {
         File gene_body_tracking_merged = select_first([chunk_scatter.mergedGeneBodyTracking, mergeGeneBodyTracking.mergedGeneBodyTrackingFile, LRAA_direct.LRAA_gene_body_tracking])
+    }
+
+    # The run's final products, declared here so the single-cell block below and the
+    # output section use the same values. Three producers, so each names all of them:
+    # by_chunk merges inside its subworkflow, by_chromosome merges here, off produces
+    # directly. The quant.expr and gtf prefer the mismapping-filtered outputs when the
+    # filter ran (it drops the removed rows and renormalizes TPM to 1e6, so it is a
+    # complete replacement for the merged quant -- no requant needed).
+    File final_quant_expr = select_first([alignment_mismapping_filter.filteredQuantExpr, chunk_scatter.mergedQuantExpr, mergeQuantResults.mergedQuantExprFile, LRAA_direct.LRAA_quant_expr])
+    # Not touched by the mismapping filter: it still holds the rows of the isoforms the
+    # filter removed (the single-cell block skips them when splitting by cluster).
+    File final_quant_tracking = select_first([chunk_scatter.mergedQuantTracking, mergeQuantResults.mergedQuantTrackingFile, LRAA_direct.LRAA_quant_tracking])
+    File? final_gene_body_tracking = gene_body_tracking_merged
+    File? final_gtf = if (!quant_only) then select_first([alignment_mismapping_filter.filteredGtf, chunk_scatter.mergedGTF, merge_GTFs.mergedGtfFile, LRAA_direct.LRAA_gtf]) else LRAA_direct.LRAA_gtf
+    Array[File] final_sc_shard_sparse = select_all(select_first([sc_shard_sparse.shard_sparse_tar, []]))
+
+    # ===== Single-cell mode: everything after the LRAA run =====
+    if (single_cell) {
+
+        # 1) Cell x feature matrices: a streaming merge of the per-contig shard matrices
+        # built alongside quantification, else one pass over the merged tracking.
+        # shared_features stays false: one LRAA run, so features partition across
+        # contigs and a feature in two shards is an error worth hearing about.
+        if (build_sc_shards_run) {
+            call BuildMatrices.merge_sc_shard_sparse as sc_merge_shard_sparse {
+                input:
+                    sample_id = sample_id,
+                    shard_sparse_tars = final_sc_shard_sparse,
+                    docker = docker_sc,
+                    gzip_level = sparseMatrixGzipLevel,
+                    shared_features = false
+            }
+        }
+        if (!build_sc_shards_run) {
+            call BuildMatrices.sc_build_sparse_matrices_from_tracking as sc_build_sparse_from_tracking {
+                input:
+                    sample_id = sample_id,
+                    tracking_file = final_quant_tracking,
+                    docker = docker_sc,
+                    memoryGB = memoryGBbuildSparseMatrices,
+                    csv_engine = sparseMatrixCsvEngine,
+                    gzip_level = sparseMatrixGzipLevel
+            }
+        }
+        File sc_gene_tgz = select_first([sc_merge_shard_sparse.gene_sparse_dir_tgz, sc_build_sparse_from_tracking.gene_sparse_dir_tgz])
+        File sc_isoform_tgz = select_first([sc_merge_shard_sparse.isoform_sparse_dir_tgz, sc_build_sparse_from_tracking.isoform_sparse_dir_tgz])
+        File sc_splice_tgz = select_first([sc_merge_shard_sparse.splice_pattern_sparse_dir_tgz, sc_build_sparse_from_tracking.splice_pattern_sparse_dir_tgz])
+        File sc_mapping = select_first([sc_merge_shard_sparse.mapping_file, sc_build_sparse_from_tracking.mapping_file])
+
+        # Single-nucleus gene-body matrices, from the merged gene-body sidecar.
+        if (sc_nucseq) {
+            call BuildMatrices.sc_build_gene_body_sparse as sc_build_gene_body {
+                input:
+                    sample_id = sample_id,
+                    gene_body_tracking = select_first([final_gene_body_tracking]),
+                    docker = docker_sc,
+                    memoryGB = memoryGBbuildSparseMatrices,
+                    gzip_level = sparseMatrixGzipLevel
+            }
+        }
+
+        # The run's read-assignment accounting as a readable table (one invocation, so
+        # no all-clusters row).
+        if (defined(mergeReadAssignmentSummaries.mergedSummaryFile) || defined(chunk_scatter.mergedReadAssignmentSummary) || defined(LRAA_direct.LRAA_read_assignment_summary)) {
+            call SCTasks.collate_read_assignment_summaries as sc_collate_read_assignment_summary {
+                input:
+                    summaryFiles = [select_first([chunk_scatter.mergedReadAssignmentSummary, LRAA_direct.LRAA_read_assignment_summary, mergeReadAssignmentSummaries.mergedSummaryFile])],
+                    clusterIds = ["pseudobulk"],
+                    emitAllClusters = false,
+                    outputFilePrefix = LRAA_output_prefix,
+                    # normalized over the whole bam in one pass
+                    population = "pooled_thinned",
+                    docker = docker
+            }
+        }
+
+        # 2) Cells and clusters, unless the caller supplied clusters.
+        Boolean sc_run_clustering = !defined(cell_clusters_tsv) && sc_cluster_cells
+        if (!defined(cell_clusters_tsv) && enable_filter_good_cells) {
+            call SCTasks.run_filter_good_cells as sc_filter_good_cells {
+                input:
+                    gene_sparse_tar_gz = sc_gene_tgz,
+                    isoform_sparse_tar_gz = sc_isoform_tgz,
+                    splice_pattern_sparse_tar_gz = sc_splice_tgz,
+                    # nucseq: cells are called on gene_full
+                    gene_full_sparse_tar_gz = sc_build_gene_body.gene_full_sparse_dir_tgz,
+                    output_prefix = sample_id + ".genes.filtered",
+                    docker = docker_sc,
+                    memoryGB = memoryGBFilterCells,
+                    fdr_threshold = fdr_threshold,
+                    lower_threshold = lower_threshold,
+                    seed = filter_seed
+            }
+        }
+
+        if (sc_run_clustering) {
+            # gene_full in single-nucleus mode, else the gene matrix; filtered if the
+            # filter ran
+            File sc_gene_sparse_for_clustering = if sc_nucseq
+                then select_first([sc_filter_good_cells.filtered_gene_full_sparse_tar_gz, sc_build_gene_body.gene_full_sparse_dir_tgz])
+                else select_first([sc_filter_good_cells.filtered_gene_sparse_tar_gz, sc_gene_tgz])
+            call SCTasks.run_seurat_from_gene_sparseM as sc_seurat {
+                input:
+                    gene_sparse_tar_gz = sc_gene_sparse_for_clustering,
+                    output_prefix = sample_id + ".genes",
+                    docker = docker_sc,
+                    memoryGB = memoryGBSeurat,
+                    min_cells = min_cells,
+                    min_features = if sc_nucseq then min_features_nucseq else min_features,
+                    percent_mt_max = percent_mt_max,
+                    mt_pattern = mt_pattern,
+                    npcs = npcs,
+                    resolution = resolution,
+                    n_variable_features = n_variable_features,
+                    seed = seed,
+                    nucseq = sc_nucseq,
+                    gene_spans_gtf = if quant_only then annot_gtf else final_gtf,
+                    adaptive_min_features = sc_nucseq && enable_filter_good_cells,
+                    min_features_min_passing_cells = min_features_nucseq_min_passing_cells,
+                    min_features_min_passing_frac = min_features_nucseq_min_passing_frac,
+                    min_features_adaptive_quantile = min_features_nucseq_adaptive_quantile,
+                    min_features_lower_bound = min_features_nucseq_lower_bound
+            }
+        }
+
+        File? sc_cell_clusters = if defined(cell_clusters_tsv) then cell_clusters_tsv else sc_seurat.cluster_assignments_tsv
+
+        # 3) Per-cluster pseudobulk: the run's quant summed over each cluster's cells (no
+        # EM per cluster; util/sc/tracking_to_cluster_pseudobulk_exprs.py). Rows of
+        # isoforms the mismapping filter removed are skipped, as they are absent from the
+        # quant.expr.
+        if (defined(sc_cell_clusters)) {
+            call SCTasks.split_pooled_quant_by_cluster as sc_split_quant_by_cluster {
+                input:
+                    sample_id = sample_id,
+                    quant_tracking = final_quant_tracking,
+                    quant_expr = final_quant_expr,
+                    cell_clusters_info = select_first([sc_cell_clusters]),
+                    exclude_transcripts = alignment_mismapping_filter.filterLog,
+                    docker = docker
+            }
+            call SCTasks.LRAA_tar_outputs as sc_tar_cluster_exprs {
+                input:
+                    tar_directory_name = sample_id + ".LRAA.cluster_quant.EXPRs",
+                    input_files = sc_split_quant_by_cluster.cluster_quant_exprs,
+                    docker = docker
+            }
+            call SCTasks.build_cluster_pseudobulk_matrices as sc_cluster_pseudobulk {
+                input:
+                    sample_id = sample_id,
+                    quant_expr_files = sc_split_quant_by_cluster.cluster_quant_exprs,
+                    docker = docker
+            }
+        }
+
+        # 4) Gene symbols, on the filtered matrices when the filter ran, else on the
+        # unfiltered ones. In quant-only mode the features are named from the gtf they
+        # were quantified against: when it carries LRAA ids rather than reference ids,
+        # only gffcompare against the reference can name them.
+        if (defined(ref_annot_gtf_source_gene_symbols)) {
+            File? sc_gtf_for_symbols = if quant_only then annot_gtf else final_gtf
+            if (defined(sc_gtf_for_symbols)) {
+                call SCTasks.run_gffcompare as sc_gffcompare {
+                    input:
+                        sample_id = sample_id,
+                        reference_gtf = select_first([ref_annot_gtf_source_gene_symbols]),
+                        query_gtf = select_first([sc_gtf_for_symbols]),
+                        docker = docker
+                }
+            }
+            call SCTasks.incorporate_gene_symbols_sc as sc_gene_symbols {
+                input:
+                    sample_id = sample_id,
+                    reference_gtf = select_first([ref_annot_gtf_source_gene_symbols]),
+                    final_gtf = sc_gtf_for_symbols,
+                    gene_sparse_tar_gz = select_first([sc_filter_good_cells.filtered_gene_sparse_tar_gz, sc_gene_tgz]),
+                    isoform_sparse_tar_gz = select_first([sc_filter_good_cells.filtered_isoform_sparse_tar_gz, sc_isoform_tgz]),
+                    splice_pattern_sparse_tar_gz = select_first([sc_filter_good_cells.filtered_splice_pattern_sparse_tar_gz, sc_splice_tgz]),
+                    # gene-body matrices (sc_nucseq), unfiltered; the filtered gene_full
+                    # that clustering used is its own output
+                    gene_full_sparse_tar_gz = sc_build_gene_body.gene_full_sparse_dir_tgz,
+                    gene_spliced_sparse_tar_gz = sc_build_gene_body.gene_spliced_sparse_dir_tgz,
+                    gene_unspliced_sparse_tar_gz = sc_build_gene_body.gene_unspliced_sparse_dir_tgz,
+                    gene_ambiguous_sparse_tar_gz = sc_build_gene_body.gene_ambiguous_sparse_dir_tgz,
+                    id_mappings_tsv = sc_mapping,
+                    gffcompare_tracking = sc_gffcompare.tracking,
+                    docker = docker
+            }
+        }
+
+        # 5) The rDNA mask bed
+        if (emit_rdna_mask_bed) {
+            call SCTasks.build_rdna_mask_bed as sc_rdna_mask_bed {
+                input:
+                    genome = referenceGenome,
+                    docker = docker
+            }
+        }
     }
 
     output {
@@ -906,18 +1195,14 @@ workflow LRAA_wf {
     # histogram, its plot, and the scan behind it.
     String? capCalibrationJson = cap_calibration.calibration_json
     Array[File] capCalibrationReport = select_first([cap_calibration.report_files, []])
-    # Three producers now, so each output names all of them. by_chunk merges
-    # inside its subworkflow, by_chromosome merges here, off produces directly.
-    # mergedQuantExpr/mergedGTF prefer the mismapping-filtered outputs when the
-    # filter ran (it drops the removed rows and renormalizes TPM to 1e6, so it is a
-    # complete replacement for the merged quant -- no requant needed).
-    File mergedQuantExpr = select_first([alignment_mismapping_filter.filteredQuantExpr, chunk_scatter.mergedQuantExpr, mergeQuantResults.mergedQuantExprFile, LRAA_direct.LRAA_quant_expr])
-    File mergedQuantTracking = select_first([chunk_scatter.mergedQuantTracking, mergeQuantResults.mergedQuantTrackingFile, LRAA_direct.LRAA_quant_tracking])
-    # gene_body_counts only: <prefix>.quant.gene_body.tracking.gz, one row per (read,
-    # gene) of the same pass that wrote mergedQuantTracking. Not touched by the
-    # mismapping filter, like the tracking file.
-    File? mergedGeneBodyTracking = gene_body_tracking_merged
-    File? mergedGTF = if (!quant_only) then select_first([alignment_mismapping_filter.filteredGtf, chunk_scatter.mergedGTF, merge_GTFs.mergedGtfFile, LRAA_direct.LRAA_gtf]) else LRAA_direct.LRAA_gtf
+    # See the declarations above the single-cell block for which producer each comes from.
+    File mergedQuantExpr = final_quant_expr
+    File mergedQuantTracking = final_quant_tracking
+    # gene_body_counts (or sc_nucseq) only: <prefix>.quant.gene_body.tracking.gz, one
+    # row per (read, gene) of the same pass that wrote mergedQuantTracking. Not touched
+    # by the mismapping filter, like the tracking file.
+    File? mergedGeneBodyTracking = final_gene_body_tracking
+    File? mergedGTF = final_gtf
     File? mismappingFilterLog = alignment_mismapping_filter.filterLog
     # by_chunk has no per-SHARD summaries to surface: its units are chunks, and
     # stage 6 merges them inside the subworkflow. The merged table is the one
@@ -936,9 +1221,9 @@ workflow LRAA_wf {
     # two modes that run a chunked LRAA per task; by_chunk reports its partition
     # through chunkPlan and chunkLogs instead.
     Array[File] chunkReports = if (run_without_splitting) then select_all([LRAA_direct.LRAA_chunk_report]) else select_all(select_first([LRAA_scatter.LRAA_chunk_report, []]))
-    # One per contig shard, when build_sc_sparse_shards is set. Empty in every
-    # other mode; LRAA-singlecell.wdl hands these to merge_sc_shard_sparse.
-    Array[File] scShardSparse = select_all(select_first([sc_shard_sparse.shard_sparse_tar, []]))
+    # One per contig shard, when build_sc_sparse_shards is set or single_cell builds
+    # its matrices from shards. Empty in every other mode.
+    Array[File] scShardSparse = final_sc_shard_sparse
 
     # by_chunk only, empty otherwise.
     File? chunkPlan = chunk_scatter.chunkPlan
@@ -963,6 +1248,66 @@ workflow LRAA_wf {
     File? splicePatternCollapsedGeneConflicts = splice_pattern_collapse.geneConflictsReport
     File? tssBed = splice_pattern_collapse.tssBed
     File? polyaBed = splice_pattern_collapse.polyaBed
+
+    # ===== Single-cell mode (single_cell = true); all null otherwise =====
+    # The run's read-assignment accounting as a readable table.
+    File? sc_read_assignment_summary = sc_collate_read_assignment_summary.collatedSummary
+    # Cell x feature sparse matrices (all barcodes), and the gene / transcript /
+    # splice-hash id mapping.
+    File? sc_gene_sparse_tar_gz = sc_gene_tgz
+    File? sc_isoform_sparse_tar_gz = sc_isoform_tgz
+    File? sc_splice_pattern_sparse_tar_gz = sc_splice_tgz
+    File? sc_gene_transcript_splicehash_mapping = sc_mapping
+    # sc_nucseq only: gene_full (spliced + unspliced + ambiguous) and its three parts,
+    # the per-barcode table of their totals and spliced / unspliced fractions, and the
+    # strandedness check over the spliced reads.
+    File? sc_gene_full_sparse_tar_gz = sc_build_gene_body.gene_full_sparse_dir_tgz
+    File? sc_gene_spliced_sparse_tar_gz = sc_build_gene_body.gene_spliced_sparse_dir_tgz
+    File? sc_gene_unspliced_sparse_tar_gz = sc_build_gene_body.gene_unspliced_sparse_dir_tgz
+    File? sc_gene_ambiguous_sparse_tar_gz = sc_build_gene_body.gene_ambiguous_sparse_dir_tgz
+    File? sc_gene_body_cell_stats = sc_build_gene_body.cell_stats_tsv
+    File? sc_gene_body_strand_check = sc_build_gene_body.strand_check_tsv
+    # Empty-droplet filter
+    File? sc_filtered_gene_sparse_tar_gz = sc_filter_good_cells.filtered_gene_sparse_tar_gz
+    File? sc_filtered_isoform_sparse_tar_gz = sc_filter_good_cells.filtered_isoform_sparse_tar_gz
+    File? sc_filtered_splice_pattern_sparse_tar_gz = sc_filter_good_cells.filtered_splice_pattern_sparse_tar_gz
+    File? sc_filtered_gene_full_sparse_tar_gz = sc_filter_good_cells.filtered_gene_full_sparse_tar_gz
+    File? sc_good_cell_barcodes = sc_filter_good_cells.good_cell_barcodes
+    File? sc_filtering_summary = sc_filter_good_cells.filtering_summary
+    # Seurat clustering and UMAP
+    File? seurat_umap_pdf = sc_seurat.umap_pdf
+    File? seurat_umap_with_clusters_tsv = sc_seurat.umap_with_clusters_tsv
+    File? seurat_rds_initial = sc_seurat.seurat_rds_initial
+    File? seurat_rds = sc_seurat.seurat_rds
+    File? seurat_cluster_assignments = sc_seurat.cluster_assignments_tsv
+    File? seurat_gene_spans_tsv = sc_seurat.gene_spans_tsv
+    File? seurat_variable_features_tsv = sc_seurat.variable_features_tsv
+    File? seurat_min_features = sc_seurat.min_features_tsv
+    # Per-cluster pseudobulk (when there are clusters): one quant.expr per cluster (the
+    # run's quant summed over the cluster's cells), the assigned reads per cluster and
+    # of barcodes in no cluster, and cluster x feature matrices.
+    File? sc_cluster_exprs_tar = sc_tar_cluster_exprs.tar_gz
+    File? sc_cluster_read_partition = sc_split_quant_by_cluster.read_partition_summary
+    File? cluster_gene_counts_matrix = sc_cluster_pseudobulk.cluster_gene_counts_matrix
+    File? cluster_gene_TPM_matrix = sc_cluster_pseudobulk.cluster_gene_TPM_matrix
+    File? cluster_isoform_counts_matrix = sc_cluster_pseudobulk.cluster_isoform_counts_matrix
+    File? cluster_isoform_TPM_matrix = sc_cluster_pseudobulk.cluster_isoform_TPM_matrix
+    File? cluster_isoform_counts_forDiffIsoUsage = sc_cluster_pseudobulk.cluster_isoform_counts_forDiffIsoUsage
+    # Gene symbols (ref_annot_gtf_source_gene_symbols): gffcompare against the reference,
+    # and the matrices (filtered when the filter ran) with symbol-prefixed features.
+    File? incl_gene_symbols_gffcompare_tracking = sc_gffcompare.tracking
+    File? incl_gene_symbols_gffcompare_stats = sc_gffcompare.stats
+    File? incl_gene_symbols_updated_gtf = sc_gene_symbols.updated_gtf
+    File? incl_gene_symbols_updated_id_mappings = sc_gene_symbols.annotated_id_mappings
+    File? incl_gene_symbols_gene_sparse_tar_gz = sc_gene_symbols.annotated_gene_sparse_tar_gz
+    File? incl_gene_symbols_isoform_sparse_tar_gz = sc_gene_symbols.annotated_isoform_sparse_tar_gz
+    File? incl_gene_symbols_splice_pattern_sparse_tar_gz = sc_gene_symbols.annotated_splice_pattern_sparse_tar_gz
+    File? incl_gene_symbols_gene_full_sparse_tar_gz = sc_gene_symbols.annotated_gene_full_sparse_tar_gz
+    File? incl_gene_symbols_gene_spliced_sparse_tar_gz = sc_gene_symbols.annotated_gene_spliced_sparse_tar_gz
+    File? incl_gene_symbols_gene_unspliced_sparse_tar_gz = sc_gene_symbols.annotated_gene_unspliced_sparse_tar_gz
+    File? incl_gene_symbols_gene_ambiguous_sparse_tar_gz = sc_gene_symbols.annotated_gene_ambiguous_sparse_tar_gz
+    # The rDNA mask LRAA uses for referenceGenome (emit_rdna_mask_bed)
+    File? rdna_mask_bed = sc_rdna_mask_bed.rdna_mask_bed
     }
 }
 

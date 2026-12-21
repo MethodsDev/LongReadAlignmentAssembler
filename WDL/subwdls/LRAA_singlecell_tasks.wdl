@@ -552,6 +552,10 @@ task split_pooled_quant_by_cluster {
         File quant_tracking
         File quant_expr
         File cell_clusters_info
+        # Isoforms whose tracking rows are skipped: LRAA.wdl passes the alignment-mismapping
+        # filter's log, since the filter removes isoforms from the gtf and quant.expr after
+        # quantification and the tracking still holds their rows.
+        File? exclude_transcripts
         String docker
         # One pass over the tracking, holding per (cluster, isoform) totals and the
         # barcodes seen; memory scales with isoforms x clusters plus barcodes, not with
@@ -605,9 +609,8 @@ task split_pooled_quant_by_cluster {
 #!/usr/bin/env python3
 """Per-cluster pseudobulk quant.expr files from ONE pooled single-cell quantification.
 
-The cluster-guided single-cell workflow quantifies every cell against the final catalog
-in a single LRAA quant-only pass (the pooled, all-cells EM). This script splits that one
-assignment by cell cluster: each read row of the pooled tracking file is credited to the
+Single-cell mode (LRAA.wdl, single_cell = true) quantifies every cell in one LRAA run
+(the pooled, all-cells EM). This script splits that one assignment by cell cluster: each read row of the pooled tracking file is credited to the
 cluster of its cell barcode, and the rows are summed per (cluster, isoform). No EM is run
 here, so every cluster's ambiguous reads keep the fractions the pooled EM gave them.
 
@@ -642,6 +645,13 @@ the pooled uniq_reads, uniq_FSM_reads and has_FSM_read exactly; a mismatch means
 files are not from the same run and stops the script. all_reads is compared to the pooled
 file's one-decimal rounding and only warned about: LRAA's default streaming writer reports
 the tracking's sum, while the EM report path (stream_reads off) reports EM's own counts.
+
+--exclude_transcripts names isoforms whose tracking rows are skipped: the isoforms LRAA's
+alignment-mismapping filter removed from the gtf and quant.expr after quantification
+(its log, <prefix>.mismapping_filter.log, can be given as is: the first column of each
+non-comment line is read, and its header line is skipped). Their reads are then counted
+in no cluster, as they are in no row of the pooled quant.expr. A transcript that is
+neither excluded nor in the quant.expr still stops the script.
 
 Output files are named <output_prefix>.<cluster>.LRAA.quant-only.quant.expr, the names
 the former per-cluster quant runs wrote, so readers that take the cluster from the file
@@ -752,13 +762,28 @@ class Totals:
         self.any_fsm = False
 
 
-def tally_tracking(path, cell_to_cluster, known_transcripts):
+def read_excluded_transcripts(path):
+    """Transcript ids from the first column; '#' lines and a transcript_id header skipped."""
+    excluded = set()
+    with open(path, "rt") as fh:
+        for line in fh:
+            if line.startswith("#") or not line.strip():
+                continue
+            tid = line.rstrip("\n").split("\t", 1)[0]
+            if tid != "transcript_id":
+                excluded.add(tid)
+    return excluded
+
+
+def tally_tracking(path, cell_to_cluster, known_transcripts, excluded_transcripts=frozenset()):
     """(cluster, transcript_id) -> Totals over the tracking rows, plus per-group counts of
-    read rows and distinct barcodes. Barcodes in no cluster go to UNCLUSTERED."""
+    read rows and distinct barcodes. Barcodes in no cluster go to UNCLUSTERED. Rows of
+    excluded_transcripts are skipped."""
     totals = collections.defaultdict(Totals)
     barcodes_seen = collections.defaultdict(set)
     col = None
     n_rows = 0
+    n_excluded = 0
     with open_text(path) as fh:
         for line in fh:
             if line.startswith("#"):
@@ -777,6 +802,9 @@ def tally_tracking(path, cell_to_cluster, known_transcripts):
                 raise SystemExit(f"{path}: data row before the column header")
             n_rows += 1
             transcript_id = vals[i_tx]
+            if transcript_id in excluded_transcripts:
+                n_excluded += 1
+                continue
             if transcript_id not in known_transcripts:
                 raise SystemExit(
                     f"{path}: transcript {transcript_id} is not in the pooled quant.expr; "
@@ -795,6 +823,8 @@ def tally_tracking(path, cell_to_cluster, known_transcripts):
     if col is None:
         raise SystemExit(f"{path}: no tracking column header found")
     logger.info("read %d tracking rows", n_rows)
+    if excluded_transcripts:
+        logger.info("skipped %d rows of %d excluded transcripts", n_excluded, len(excluded_transcripts))
     return totals, barcodes_seen
 
 
@@ -888,6 +918,9 @@ def main():
     parser.add_argument("--partition_summary", default=None,
                         help="optional TSV: per cluster (and unclustered) barcodes with reads, "
                              "read rows' assigned reads, unique reads")
+    parser.add_argument("--exclude_transcripts", default=None,
+                        help="optional file of transcript ids (first column) whose tracking rows "
+                             "are skipped, e.g. LRAA's mismapping_filter.log")
     args = parser.parse_args()
 
     cell_to_cluster = read_cell_clusters(args.cell_clusters)
@@ -900,7 +933,16 @@ def main():
     known = {r[header.index("transcript_id")] for r in rows}
     logger.info("%d isoforms in the pooled quant.expr", len(rows))
 
-    totals, barcodes_seen = tally_tracking(args.tracking, cell_to_cluster, known)
+    excluded = set()
+    if args.exclude_transcripts:
+        excluded = read_excluded_transcripts(args.exclude_transcripts)
+        both = sorted(excluded & known)
+        if both:
+            raise SystemExit(
+                f"{len(both)} excluded transcript(s) are in the pooled quant.expr, e.g. {both[0]}; "
+                "the exclusion list and quant.expr must describe the same model set")
+
+    totals, barcodes_seen = tally_tracking(args.tracking, cell_to_cluster, known, excluded)
     check_against_pooled(header, rows, totals)
 
     os.makedirs(args.output_dir, exist_ok=True)
@@ -947,7 +989,8 @@ LRAA_INLINED_SCRIPT_EOF
             --cell_clusters ~{cell_clusters_info} \
             --output_prefix ~{sample_id} \
             --output_dir cluster_exprs \
-            --partition_summary ~{sample_id}.LRAA.final.cluster_read_partition.tsv
+            --partition_summary ~{sample_id}.LRAA.final.cluster_read_partition.tsv \
+            ~{if defined(exclude_transcripts) then "--exclude_transcripts '" + exclude_transcripts + "'" else ""}
     >>>
 
     output {
