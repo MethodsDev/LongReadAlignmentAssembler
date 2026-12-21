@@ -218,7 +218,7 @@ def count(
             spans = list(zip(*mask[key])) if key in mask else []
             if region is not None:
                 # clipped to the region rather than dropped when they cross its edge:
-                # a whole-locus span is ~1 Mb, and the run masks its reads in the region
+                # a gene span can cross it, and the run masks its reads in the region
                 spans = [
                     (max(s, region[0] - 1), min(e, region[1]))
                     for s, e in spans

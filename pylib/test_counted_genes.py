@@ -193,8 +193,8 @@ def test_mask_shifted_to_a_chunk_masks_the_same_bases(data):
         p.mask_bed, "chr1", 5000, "mini", str(data["dir"] / "c")
     )
     mask = CountedGenes.load_mask_bed(bed)
-    # IGKC and IGKV1 are one IGK locus span (1001-9600 on -); HLA-A its gene span
-    assert mask == {("mini", "-"): ([0], [4600]), ("mini", "+"): ([15000], [16000])}
+    # IGKV1's exon (9001-9600 on -; IGKC ends before the chunk); HLA-A its gene span
+    assert mask == {("mini", "-"): ([4000], [4600]), ("mini", "+"): ([15000], [16000])}
     assert CountedGenes.shift_mask_bed(p.mask_bed, "chr2", 0, "m", str(data["dir"] / "c")) is None
 
 

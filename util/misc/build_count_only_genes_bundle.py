@@ -74,7 +74,7 @@ def main():
 
     # the bundle must give the run exactly the mask and kinds of the full annotation
     again = CountedGenes.scan_gtf(a.output, species=a.organism, extra=set())
-    if again.merged_spans() != found.merged_spans() or {
+    if again.mask_spans() != found.mask_spans() or {
         k: v[2] for k, v in again.genes.items()
     } != {k: v[2] for k, v in found.genes.items()}:
         sys.exit("the bundle does not reproduce the full annotation's mask and kinds")

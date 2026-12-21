@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count-only genes: immune loci that are masked from isoform analysis and counted apart.
+"""Count-only genes: immune genes that are masked from isoform analysis and counted apart.
 
 Reads from rearranged immunoglobulin / T-cell-receptor genes and from the polymorphic
 MHC genes do not resemble the reference the way other reads do: V(D)J junctions differ
@@ -9,10 +9,10 @@ misread that, so those genes lose reads and collect false isoforms.
 
 With config ``count_only_immune_genes`` on, and an annotation to recognize them in:
 
-  prepare  the genes are taken out of the --gtf the run works with, and the spans to mask
-           are written as a stranded BED (the mask): whole IG/TR loci (first to last
-           segment; the pseudogenes and other genes inside are counted too) and MHC gene
-           spans, per count_only_mask_method.
+  prepare  the genes are taken out of the --gtf the run works with, and the regions to
+           mask are written as a stranded BED (the mask): the exons of the IG/TR genes
+           and pseudogene segments, and the MHC gene spans, per count_only_mask_method.
+           Other genes inside the IG/TR loci are neither masked nor counted.
   mask     Util_funcs.quant_discard_reason drops every read with at least
            ``counted_genes_min_overlap_bp`` aligned bases in a span on its own strand,
            exactly where it drops rDNA reads, so no splice graph, EM or rescue sees them.
@@ -47,9 +47,9 @@ logger = logging.getLogger(__name__)
 # merge_LRAA_GTFs given that GTF knows it without the annotation it came from.
 TAG = "counted_gene"
 
-# Kinds of count-only gene. "pseudogene" (an IG/TR pseudogene) and "embedded" (another
-# gene inside an IG/TR locus span) are counted only when their locus is masked whole.
+# Kinds of IG/TR count-only gene; the others are "mhc" and "user".
 IG_TR_KINDS = ("constant", "segment", "pseudogene")
+MASK_METHODS = ("exon", "gene_span")
 
 
 def _cfg(key):
@@ -66,10 +66,10 @@ MHC_GENES = {k: frozenset(v) for k, v in LRAA_Globals.config["count_only_mhc_gen
 
 def mask_method(gene_set_label):
     method = (_cfg("count_only_mask_method") or {}).get(gene_set_label, "gene_span")
-    if method not in ("locus", "gene_span"):
+    if method not in MASK_METHODS:
         raise ValueError(
-            "count_only_mask_method[{!r}] must be 'locus' or 'gene_span', not {!r}".format(
-                gene_set_label, method
+            "count_only_mask_method[{!r}] must be one of {}, not {!r}".format(
+                gene_set_label, ", ".join(MASK_METHODS), method
             )
         )
     return method
@@ -105,9 +105,8 @@ def _ig_tr_kind(gene_name, biotype):
 
 
 def classify_gene(gene_id, gene_name, biotype, species, extra=frozenset()):
-    """"constant", "segment", "pseudogene", "mhc", "user", or None for a gene that is not
-    counted. "pseudogene" (IG/TR pseudogenes) only places and fills a whole-locus mask;
-    recognize() drops it under gene-span masking."""
+    """"constant", "segment", "pseudogene" (an IG/TR pseudogene segment), "mhc", "user",
+    or None for a gene that is not counted."""
     kind = _ig_tr_kind(gene_name, biotype)
     if kind:
         return kind
@@ -121,7 +120,7 @@ def classify_gene(gene_id, gene_name, biotype, species, extra=frozenset()):
 
 
 def gene_set_label(kind):
-    if kind in IG_TR_KINDS or kind == "embedded":
+    if kind in IG_TR_KINDS:
         return "ig_tr"
     return kind
 
@@ -236,18 +235,18 @@ def extra_gene_names():
 
 
 class GeneSet:
-    """Count-only genes found in one GTF: gene_id -> kind, name, contig, strand, span.
+    """Count-only genes found in one GTF.
 
-    ``loci`` holds the whole-locus spans (count_only_mask_method ig_tr = "locus"):
-    {(locus, contig, strand): [(lend, rend), ...]}, 1-based inclusive, set by
-    ``derive_loci``.
+    ``genes``: (gene_id, contig, strand) -> [lend, rend, kind, name], 1-based inclusive.
+    ``exons``: (gene_id, contig, strand) -> [(lend, rend), ...], the exons of all its
+    transcripts.
     """
 
     def __init__(self):
         self.genes = {}
-        self.loci = {}
+        self.exons = defaultdict(list)
 
-    def add(self, gene_id, contig, strand, lend, rend, kind, name):
+    def add(self, gene_id, contig, strand, lend, rend, kind, name, exon=False):
         # Keyed with contig and strand: GENCODE repeats PAR ids, and an id on two
         # contigs must not become one span.
         key = (gene_id, contig, strand)
@@ -257,76 +256,28 @@ class GeneSet:
         else:
             g[0] = min(g[0], lend)
             g[1] = max(g[1], rend)
+        if exon:
+            self.exons[key].append((lend, rend))
 
     def __len__(self):
         return len(self.genes)
 
-    def derive_loci(self, skip=frozenset()):
-        """Whole-locus spans of the IG/TR genes, when their mask method is "locus".
+    def discard(self, key):
+        self.genes.pop(key, None)
+        self.exons.pop(key, None)
 
-        Members are the IG/TR genes (pseudogenes included) whose name places them in a
-        locus (count_only_ig_tr_loci) and is not excluded (orphons), on the contig that
-        holds most of that locus's members. Per (locus, contig, strand), sorted members
-        are split where the gap to the next exceeds count_only_locus_max_gap_bp; each
-        group of two or more members gives one first-to-last span. Other members keep
-        their gene spans (a lone pseudogene then is neither masked nor counted).
-        """
-        self.loci = {}
-        if mask_method("ig_tr") != "locus":
-            return self.loci
-        exclude = _cfg("count_only_locus_exclude_name_regex")
-        max_gap = int(_cfg("count_only_locus_max_gap_bp"))
-        members = defaultdict(list)
-        for key, (lend, rend, kind, name) in self.genes.items():
-            _gid, contig, strand = key
-            if kind not in IG_TR_KINDS or key in skip:
-                continue
-            if exclude and name and re.search(exclude, name):
-                continue
-            locus = ig_tr_locus(name)
-            if locus is not None:
-                members[(locus, contig, strand)].append((lend, rend))
-        # The locus lives on the contig holding most of its members; members elsewhere
-        # (processed copies such as IGHEP2 inside JAK2 on chr9) keep their own spans.
-        per_contig = defaultdict(int)
-        for (locus, contig, _strand), spans in members.items():
-            per_contig[(locus, contig)] += len(spans)
-        main_contig = {}
-        for (locus, contig), n in per_contig.items():
-            if n > per_contig.get((locus, main_contig.get(locus)), 0):
-                main_contig[locus] = contig
-        for key, spans in members.items():
-            locus, contig, _strand = key
-            if contig != main_contig[locus]:
-                continue
-            groups = []
-            for lend, rend in sorted(spans):
-                if groups and lend - groups[-1][1] <= max_gap:
-                    groups[-1][1] = max(groups[-1][1], rend)
-                    groups[-1][2] += 1
-                else:
-                    groups.append([lend, rend, 1])
-            # a lone member is its own gene span, not a locus to fill
-            groups = [(l, r) for l, r, n in groups if n >= 2]
-            if groups:
-                self.loci[key] = groups
-        return self.loci
-
-    def locus_intervals(self):
-        """{(contig, strand): [(start0, end), ...]} of the whole-locus spans."""
-        raw = defaultdict(list)
-        for (_locus, contig, strand), spans in self.loci.items():
-            raw[(contig, strand)].extend((l - 1, r) for l, r in spans)
-        return {k: _merge(v) for k, v in raw.items()}
-
-    def merged_spans(self):
+    def mask_spans(self):
         """{(contig, strand): [(start0, end), ...]}, sorted and disjoint, BED coordinates:
-        the whole-locus spans plus every gene's own span."""
+        each gene's exons or its whole span, by count_only_mask_method of its set. A gene
+        with no exon line is masked by its span."""
         raw = defaultdict(list)
-        for (_gid, contig, strand), (lend, rend, _k, _n) in self.genes.items():
-            raw[(contig, strand)].append((lend - 1, rend))
-        for key, spans in self.locus_intervals().items():
-            raw[key].extend(spans)
+        for key, (lend, rend, kind, _n) in self.genes.items():
+            _gid, contig, strand = key
+            exons = self.exons.get(key)
+            if exons and mask_method(gene_set_label(kind)) == "exon":
+                raw[(contig, strand)].extend((l - 1, r) for l, r in exons)
+            else:
+                raw[(contig, strand)].append((lend - 1, rend))
         return {k: _merge(v) for k, v in raw.items()}
 
 
@@ -340,14 +291,25 @@ def _merge(spans):
     return out
 
 
+def _overlaps(intervals, starts, lend, rend):
+    """Whether merged 0-based half-open ``intervals`` overlap 1-based [lend, rend]."""
+    i = bisect.bisect_right(starts, rend - 1) - 1
+    return i >= 0 and intervals[i][1] >= lend
+
+
 def scan_gtf(gtf_path, species=None, extra=None):
-    """The count-only genes of a GTF: by annotation, or by the tag LRAA wrote."""
+    """The count-only genes of a GTF: by annotation, or by the tag LRAA wrote.
+
+    An IG/TR pseudogene (one not tagged by LRAA) is dropped when one of its exons
+    overlaps an exon of a gene that is not counted, on the same strand: a processed
+    copy inside another gene (IGHEP2 in JAK2) must not take that gene's reads.
+    """
     species = species or organism()
     extra = extra_gene_names() if extra is None else extra
     found = GeneSet()
     ids_seen = defaultdict(int)
-    # every gene's extent, for the genes embedded in a whole-locus span
-    all_genes = {}
+    # exons of the genes that are not counted, for the pseudogene check
+    other_exons = defaultdict(list)
     # models LRAA tagged in an earlier run: counted as tagged, never re-derived
     tagged = set()
     with _open(gtf_path) as fh:
@@ -365,12 +327,6 @@ def scan_gtf(gtf_path, species=None, extra=None):
                 if gene_id.startswith(prefix):
                     ids_seen[org] += 1
             key = (gene_id, f[0], f[6])
-            g = all_genes.get(key)
-            if g is None:
-                all_genes[key] = [int(f[3]), int(f[4]), _attr(attrs, "gene_name")]
-            else:
-                g[0] = min(g[0], int(f[3]))
-                g[1] = max(g[1], int(f[4]))
             kind = _attr(attrs, TAG)
             if kind is not None:
                 tagged.add(key)
@@ -385,40 +341,19 @@ def scan_gtf(gtf_path, species=None, extra=None):
             if kind is not None:
                 found.add(
                     gene_id, f[0], f[6], int(f[3]), int(f[4]), kind,
-                    _attr(attrs, "gene_name"),
+                    _attr(attrs, "gene_name"), exon=f[2] == "exon",
                 )
-    locus_mode = mask_method("ig_tr") == "locus"
-    if not locus_mode:
-        # pseudogenes only place and fill whole-locus masks
-        for key in [
-            k for k, v in found.genes.items() if v[2] == "pseudogene" and k not in tagged
-        ]:
-            del found.genes[key]
-    # Loci come from the annotation only. An LRAA GTF names just the segments that had
-    # reads, so its tagged models keep their kinds and are masked by their own spans.
-    found.derive_loci(skip=tagged)
-    intervals = found.locus_intervals()
-    starts = {k: [s for s, _ in v] for k, v in intervals.items()}
-
-    def _in_locus(contig, strand, lend, rend):
-        spans = intervals.get((contig, strand))
-        if not spans:
-            return False
-        i = bisect.bisect_right(starts[(contig, strand)], rend - 1) - 1
-        return i >= 0 and spans[i][1] >= lend
-
-    # a pseudogene outside every locus span (a processed copy elsewhere) is not counted
-    for key in [
-        k for k, v in found.genes.items()
-        if v[2] == "pseudogene" and k not in tagged and not _in_locus(k[1], k[2], v[0], v[1])
-    ]:
-        del found.genes[key]
-    if locus_mode and found.loci and _cfg("count_only_locus_count_embedded_genes"):
-        for key, (lend, rend, name) in all_genes.items():
-            if key in found.genes:
-                continue
-            if _in_locus(key[1], key[2], lend, rend):
-                found.add(key[0], key[1], key[2], lend, rend, "embedded", name)
+            elif f[2] == "exon":
+                other_exons[(f[0], f[6])].append((int(f[3]) - 1, int(f[4])))
+    other = {k: _merge(v) for k, v in other_exons.items()}
+    other_starts = {k: [s for s, _ in v] for k, v in other.items()}
+    for key in [k for k, v in found.genes.items() if v[2] == "pseudogene" and k not in tagged]:
+        _gid, contig, strand = key
+        iv = other.get((contig, strand))
+        if iv and any(
+            _overlaps(iv, other_starts[(contig, strand)], l, r) for l, r in found.exons.get(key, ())
+        ):
+            found.discard(key)
     if ids_seen and species in _GENE_ID_PREFIX and not ids_seen.get(species):
         logger.warning(
             "config organism is '%s' but the gene ids of %s are from %s; the MHC gene "
@@ -577,14 +512,15 @@ def prepare(gtf, reference_gtf, quant_only, work_dir, genome_lengths=None):
         with _open(gtf) as fh:
             for line in fh:
                 f = line.rstrip("\n").split("\t")
-                if line.startswith("#") or len(f) < 9 or f[2] != "transcript":
+                if line.startswith("#") or len(f) < 9 or f[2] not in ("transcript", "exon"):
                     continue
                 gid = _attr(f[8], "gene_id")
                 # LRAA writes gene ids as <gene_name>^<gene_id>
                 key = ((gid or "").split("^")[-1], f[0], f[6])
                 if key in ref_keys:
                     _l, _r, kind, name = ref_set.genes[key]
-                    gtf_set.add(gid, f[0], f[6], int(f[3]), int(f[4]), kind, name)
+                    gtf_set.add(gid, f[0], f[6], int(f[3]), int(f[4]), kind, name,
+                                exon=f[2] == "exon")
     if not len(ref_set) and not len(gtf_set):
         logger.warning(
             "count_only_immune_genes is on but no immune gene was recognized in %s "
@@ -596,7 +532,7 @@ def prepare(gtf, reference_gtf, quant_only, work_dir, genome_lengths=None):
     os.makedirs(work_dir, exist_ok=True)
     spans = defaultdict(list)
     for s in (ref_set, gtf_set):
-        for k, v in s.merged_spans().items():
+        for k, v in s.mask_spans().items():
             spans[k].extend(v)
     mask_bed = write_mask_bed(
         {k: _merge(v) for k, v in spans.items()}, os.path.join(work_dir, "counted_genes_mask")
@@ -644,10 +580,10 @@ def prepare(gtf, reference_gtf, quant_only, work_dir, genome_lengths=None):
         "analysis and counted separately",
         len(kinds), ", ".join("{} {}".format(n_by_kind[k], k) for k in sorted(n_by_kind)),
     )
-    for (locus, contig, strand), loc_spans in sorted(ref_set.loci.items()):
-        logger.info(
-            "count-only genes: %s locus masked whole on %s%s: %s",
-            locus, contig, strand,
-            ", ".join("{}-{}".format(l, r) for l, r in loc_spans),
-        )
+    logger.info(
+        "count-only genes: mask %s, %d bp",
+        ", ".join("{} {}".format(k, mask_method(k)) for k in sorted(
+            {gene_set_label(v) for v in kinds.values()})),
+        sum(e - s for v in spans.values() for s, e in _merge(v)),
+    )
     return Prepared(kept, mask_bed, counted, emit_zeros, kinds, work_dir)

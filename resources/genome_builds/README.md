@@ -47,9 +47,9 @@ homology to the repeat unit, not the GTF, finds them.
 
 ## Immune gene sets
 
-The IG and TR genes and pseudogenes, every other gene inside an IG/TR locus span, and the MHC
-genes LRAA counts apart from isoform analysis (`count_only_mhc_gene_names`), with all their gene,
-transcript and exon lines. The header records the organism, assembly, source and the lengths of
+The IG and TR genes and pseudogene segments, and the MHC genes LRAA counts apart from isoform
+analysis (`count_only_mhc_gene_names`), with all their gene, transcript and exon lines. IG/TR
+pseudogenes with an exon over another gene's exon are left out (the run would drop them too). The header records the organism, assembly, source and the lengths of
 the contigs the set lies on. Built with `util/misc/build_count_only_genes_bundle.py`, which checks
 that the subset gives the same masks and counted models as the full annotation:
 
@@ -60,9 +60,9 @@ that the subset gives the same masks and counted models as the full annotation:
 
 | build | source annotation | md5 of the source | genes |
 |---|---|---|---|
-| human-GRCh38 | GENCODE v47 (Ensembl 113) comprehensive annotation, `gencode.v47.annotation.gtf` (local copy `human.refdata-gex-GRCh38-GENCODE47.gtf`) | `e5724b6b11dc3e203348af218f104823` (uncompressed) | 633 |
-| mouse-GRCm39 | GENCODE vM32 (Ensembl 109), https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M32/gencode.vM32.annotation.gtf.gz | `8894cf43646e307f5985b4523407f155` (gz, GENCODE MD5SUMS); `630801a8faf1e140675fdb19db067fb2` uncompressed | 779 |
-| mouse-GRCm38 | GENCODE vM25 (Ensembl 100), https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M25/gencode.vM25.annotation.gtf.gz | `0c38fc4ccbc731a2708fc91e7f1c2efd` (gz, matches GENCODE MD5SUMS) | 777 |
+| human-GRCh38 | GENCODE v47 (Ensembl 113) comprehensive annotation, `gencode.v47.annotation.gtf` (local copy `human.refdata-gex-GRCh38-GENCODE47.gtf`) | `e5724b6b11dc3e203348af218f104823` (uncompressed) | 661 |
+| mouse-GRCm39 | GENCODE vM32 (Ensembl 109), https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M32/gencode.vM32.annotation.gtf.gz | `8894cf43646e307f5985b4523407f155` (gz, GENCODE MD5SUMS); `630801a8faf1e140675fdb19db067fb2` uncompressed | 718 |
+| mouse-GRCm38 | GENCODE vM25 (Ensembl 100), https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M25/gencode.vM25.annotation.gtf.gz | `0c38fc4ccbc731a2708fc91e7f1c2efd` (gz, matches GENCODE MD5SUMS) | 718 |
 
 GENCODE data are freely available without restriction (https://www.gencodegenes.org/pages/data_access.html).
 Cite: Frankish A et al. GENCODE: reference annotation for the human and mouse genomes in 2023.

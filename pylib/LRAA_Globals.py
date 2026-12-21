@@ -182,17 +182,19 @@ config = {
     "count_only_genes_gtf": None,
     # Further genes to count this way: names or gene ids, separated by spaces or commas.
     "count_only_gene_names": None,
-    # How each set of count-only genes is masked: "locus" masks the genomic span of a
-    # whole IG/TR locus, from its first to its last annotated segment on each strand, so
-    # reads between segments (rearranged V(D)J pieces, pseudogene and intronic reads) do
-    # not build models of their own; "gene_span" masks each gene's own span. MHC genes
-    # use gene spans so the other genes of the MHC region (TAP1/2, PSMB8/9, complement,
-    # ...) are still assembled. Sets: ig_tr, mhc, user (count_only_gene_names).
-    "count_only_mask_method": {"ig_tr": "locus", "mhc": "gene_span", "user": "gene_span"},
+    # How each set of count-only genes is masked: "exon" masks the exons of each gene's
+    # transcripts, "gene_span" its whole span. IG/TR genes (pseudogene segments
+    # included) use exons, so the other genes inside the IG/TR loci (PRAME, ZNF280A/B,
+    # PRSS1/2, VPREB1, IGLL5, lncRNAs) are assembled as usual; reads between segments
+    # (intronic, rearranged V(D)J pieces) are not masked. MHC genes use gene spans, so
+    # their intronic and allele-divergent reads are masked too, while the other genes of
+    # the MHC region (TAP1/2, PSMB8/9, complement, ...) are still assembled. Sets: ig_tr,
+    # mhc, user (count_only_gene_names).
+    "count_only_mask_method": {"ig_tr": "exon", "mhc": "gene_span", "user": "gene_span"},
     # IG/TR genes by annotation type (gene_type, or gene_biotype): GENCODE/Ensembl
-    # IG_*_gene / TR_*_gene and their pseudogene types (pseudogenes help place the
-    # locus and, under "locus", are counted on their own models), and RefSeq-style
-    # C_region / V_segment / ... types.
+    # IG_*_gene / TR_*_gene and their pseudogene types (pseudogene segments are masked
+    # and counted on their own models, unless an exon overlaps a gene that is not
+    # counted), and RefSeq-style C_region / V_segment / ... types.
     "count_only_ig_tr_gene_type_regex": (
         r"^(IG|TR)_((C|V|D|J|LV)_)?(gene|pseudogene)$"
         r"|^(C_region|[VDJ]_segment)(_pseudogene)?$"
@@ -216,21 +218,6 @@ config = {
     "count_only_ig_tr_constant_name_regex": (
         r"^(IGH(M|D|E|A\d?|G\d\w?)|IGKC|IGLC\d?|TRAC|TRDC|TRBC\d?|TRGC\d|TCRG-C\d)$"
     ),
-    # Genes matching this are kept out of the locus spans and masked on their own span
-    # when counted: orphons (IGHV1OR15-1, TRBV20OR9-2, IGKV1OR2-118, ...) lie away from
-    # the locus, some on the locus chromosome.
-    "count_only_locus_exclude_name_regex": r"OR\d",
-    # A locus span is split where consecutive members are further apart than this, so
-    # a stray member cannot stretch the span over unrelated genes (GENCODE v47: the
-    # largest gap within a locus is 130 kb, IGL; the two IGK clusters on + are 954 kb
-    # apart and stay separate spans).
-    "count_only_locus_max_gap_bp": 250000,
-    # Other annotated genes overlapping a locus span on its strand (GENCODE v47: PRSS1,
-    # PRSS2 in TRB; VPREB1, GGTLC2, IGLL5 in IGL; TARP in TRG; OR4E2 in TRA; lncRNAs)
-    # have their reads masked with the locus. True: count them too, by exon overlap like
-    # the IG/TR genes, so they keep gene-level counts (no isoform analysis). False:
-    # leave them in the isoform analysis, where the mask leaves them few reads.
-    "count_only_locus_count_embedded_genes": True,
     # MHC genes counted this way, by organism. Explicit names, not a prefix: HLA-DMA/DMB/
     # DOA/DOB are conserved and keep their isoform analysis, and the mouse H2- prefix
     # also names unrelated genes of the region (H2-Ke6 is Hsd17b8, H2-Ke2 is Pfdn6).

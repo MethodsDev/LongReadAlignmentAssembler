@@ -1,7 +1,7 @@
 """The bundled count-only gene set: immune counting in runs with no annotation.
 
 resources/genome_builds/<build>/immune_genes.gtf.gz: for human-GRCh38, GENCODE v47's
-IG/TR genes and pseudogenes, the genes inside the IG/TR locus spans, and the MHC genes
+IG/TR genes and pseudogene segments and the MHC genes
 (util/misc/build_count_only_genes_bundle.py). LRAA uses it when a run has no annotation
 and count_only_genes_gtf is unset, and refuses it for a genome of another assembly.
 """
@@ -38,22 +38,21 @@ def test_human_bundle_header_names_its_assembly():
     assert info["contig_lengths"]["chr22"] == 50818468
 
 
-def test_human_bundle_gives_the_whole_loci_and_mhc_genes():
+def test_human_bundle_holds_ig_tr_and_mhc_genes_only():
     gs = CountedGenes.scan_gtf(_bundle(), species="human", extra=set())
-    assert gs.loci[("IGH", "chr14", "-")] == [(105583731, 106875071)]
-    assert gs.loci[("IGL", "chr22", "+")] == [(22030934, 22923034)]
-    assert gs.loci[("TRA_TRD", "chr14", "+")] == [(21621838, 22552156)]
-    assert gs.loci[("TRB", "chr7", "+")] == [(142299177, 142802748)]
-    assert gs.loci[("TRG", "chr7", "-")] == [(38239580, 38368169)]
-    assert gs.loci[("IGK", "chr2", "-")] == [(88857161, 89330429)]
     kinds = {}
     for (_gid, _c, _s), (_l, _r, kind, name) in gs.genes.items():
         kinds[name] = kind
     assert kinds["HLA-A"] == "mhc" and kinds["HLA-DRB1"] == "mhc"
     assert kinds["IGHM"] == "constant" and kinds["IGHGP"] == "pseudogene"
-    assert kinds["PRSS1"] == "embedded" and kinds["IGLL5"] == "embedded"
-    assert "HLA-DMA" not in kinds and "TRADD" not in kinds
-    assert len(gs) == 633
+    assert kinds["TRBC2"] == "constant" and kinds["TRAV11"] == "pseudogene"
+    for name in ("PRSS1", "IGLL5", "PRAME", "ZNF280A", "VPREB1", "HLA-DMA", "TRADD"):
+        assert name not in kinds
+    assert set(kinds.values()) == {"constant", "segment", "pseudogene", "mhc"}
+    assert len(gs) == 661
+    # exon mask: IGLC2's exon is masked, the PRAME gene inside the IGL locus is not
+    spans = gs.mask_spans()[("chr22", "+")]
+    assert sum(e - s for s, e in spans) < 200000
 
 
 def test_bundle_is_used_with_no_annotation(tmp_path):
@@ -111,6 +110,6 @@ def test_bundle_contigs_follow_the_genome_naming(tmp_path):
     contigs = {l.split("\t")[0] for l in open(p)}
     assert contigs == {"22", "6"}
     gs = CountedGenes.scan_gtf(p, species="human", extra=set())
-    assert gs.loci[("IGL", "22", "+")] == [(22030934, 22923034)]
+    assert ("22", "+") in gs.mask_spans()
     # the same inputs give the same file
     assert CountedGenes.bundled_genes_gtf({"22": 50818468, "6": 170805979}, str(tmp_path)) == p

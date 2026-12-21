@@ -34,13 +34,12 @@ outputs are gone.
   default; workflow input of the same name). Immunoglobulin, T-cell receptor and MHC genes
   recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
   without the percent-identity floor, the intron limit or EM, then folded into the outputs. IG
-  and TR loci (IGH, IGK, IGL, TRA/TRD, TRB, TRG) are masked whole, from the first to the last
-  annotated segment, and the IG/TR pseudogenes and other genes inside them are counted with them;
-  MHC genes are masked by gene span. Genes are recognized by annotation type, or by name in an
-  annotation without one. Config keys count_only_mask_method, count_only_ig_tr_gene_type_regex,
-  count_only_ig_tr_loci, count_only_ig_tr_constant_name_regex,
-  count_only_locus_exclude_name_regex, count_only_locus_max_gap_bp,
-  count_only_locus_count_embedded_genes, count_only_mhc_gene_names. Runs with no annotation
+  and TR genes, pseudogene segments included, are masked by their exons, so the other genes
+  inside the IG/TR loci are assembled as usual; MHC genes are masked by gene span. Genes are
+  recognized by annotation type, or by name in an annotation without one. Config keys
+  count_only_mask_method (exon or gene_span per gene set), count_only_ig_tr_gene_type_regex,
+  count_only_ig_tr_loci, count_only_ig_tr_constant_name_regex, count_only_mhc_gene_names,
+  counted_genes_min_overlap_bp. Runs with no annotation
   (de novo) use the immune gene set bundled for config genome_build (below), or the annotation
   in config count_only_genes_fallback_gtf; config count_only_genes_builtin turns it off. The collated single-cell
   read-assignment summary keeps the counted_genes rows (level counted_genes). See
