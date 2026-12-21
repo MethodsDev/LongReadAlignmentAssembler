@@ -36,6 +36,8 @@ REPO = Path(__file__).resolve().parents[1]
 SC_DIR = REPO / "util" / "sc"
 WDL_DIR = REPO / "WDL"
 FILTER_WDL = WDL_DIR / "subwdls" / "LRAA-filter_good_cells.wdl"
+# The run_filter_good_cells task itself (the subworkflow above calls it).
+FILTER_TASK_WDL = WDL_DIR / "subwdls" / "LRAA_singlecell_tasks.wdl"
 
 # No `\s*` before the paren: `--fdr_threshold`'s help text reads "for emptyDrops
 # (default: 0.01)", which is prose, not a call.
@@ -140,7 +142,7 @@ def test_the_filter_task_emits_the_seed_flag():
     assert re.search(r"^\s*Int seed = \d+\s*$", src, re.M), (
         "the filter subworkflow must declare `Int seed` WITH a default"
     )
-    assert "--seed ~{seed}" in src, (
+    assert "--seed ~{seed}" in FILTER_TASK_WDL.read_text(), (
         "run_filter_good_cells declares a seed it never passes to "
         "filter_good_cells.R"
     )
@@ -178,7 +180,7 @@ def test_the_seed_check_catches_a_hardcoded_seed():
 
 
 def test_the_flag_check_catches_a_dropped_emission():
-    src = FILTER_WDL.read_text().replace("--seed ~{seed}", "")
+    src = FILTER_TASK_WDL.read_text().replace("--seed ~{seed}", "")
     assert "--seed ~{seed}" not in src
 
 

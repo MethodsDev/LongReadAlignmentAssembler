@@ -3,6 +3,7 @@ version 1.0
 import "subwdls/Normalize_bam.wdl" as NormBam
 import "subwdls/partition_bam_by_cell_cluster.wdl" as PartitionBam
 import "LRAA.wdl" as LRAA
+import "subwdls/LRAA_singlecell_tasks.wdl" as SCTasks
 
 # LRAA_quant_by_cluster.wdl
 # Workflow for cluster-specific quantification with normalized splice graph
@@ -376,7 +377,7 @@ workflow LRAA_quant_by_cluster {
     # rather than writing an empty table, and every cluster's summary can legitimately
     # be absent on a build of LRAA that predates the per-unit summaries.
     if (length(cluster_read_assignment_summaries) > 0) {
-        call collate_read_assignment_summaries as collate_cluster_read_assignment_summaries {
+        call SCTasks.collate_read_assignment_summaries as collate_cluster_read_assignment_summaries {
             input:
                 summaryFiles = cluster_read_assignment_summaries,
                 clusterIds = cluster_read_assignment_ids,
@@ -867,95 +868,3 @@ task emit_shared_chunk_plan {
 }
 
 
-
-task collate_read_assignment_summaries {
-    # Cross-invocation collation of LRAA's per-invocation read_assignment summaries.
-    # Called once per PHASE, never across phases: an init/pseudobulk pass and a
-    # per-cluster pass count the same underlying reads under different normalization,
-    # so their totals legitimately disagree and one table holding both would invite a
-    # false reconciliation.
-    input {
-        Int preemptible_tries = 3
-        # One merged read_assignment.summary.tsv per LRAA invocation, chunked or not.
-        Array[File] summaryFiles
-        # Paired BY POSITION with summaryFiles; the util exits 2 naming both counts if
-        # the lengths differ, so a caller cannot silently mislabel rows.
-        Array[String] clusterIds
-        String outputFilePrefix
-        # WHICH read population these counts are over, written as the table's last
-        # column. Deliberately REQUIRED here rather than defaulted: the util defaults
-        # it to "unspecified" so an unwired caller is honest, and a WDL call site that
-        # forgot it should fail the check instead. The label exists because an
-        # all_clusters reads_total is a sum over per-cluster populations, each thinned
-        # independently by coverage normalization, and is NOT comparable to a
-        # pooled-normalized figure -- measured ~95,064 pooled against 198,415 summed
-        # over 32 clusters, ~2x apart and both correct. Naming the population makes
-        # that non-comparability machine-visible so nobody diffs the two files.
-        String population
-        # The aggregate row across every input. Turn it OFF for a single-invocation
-        # phase, where it would merely restate that one invocation's row.
-        Boolean emitAllClusters = true
-        String docker
-    }
-
-    # Text collation over a few hundred small TSVs; the inputs are the only thing on
-    # disk that scales, and the output is smaller than their sum.
-    Int diskGB = ceil(size(summaryFiles, "GB") * 3.0) + 10
-    # Machine shape (v0.47.1, generated text, identical in every N2D task). cpu: and memory:
-    # stay as they are, so miniwdl's reservations do not change; this only names the Terra VM
-    # (miniwdl ignores predefinedMachineType). N2D rather than C3D because the task uses at most
-    # 2 cores, and C3D has no 2-core shape, or stays on an HDD disk, and Compute Engine docs
-    # appear not to offer pd-standard on C3D (unprobed).
-    Int shape_cpu = 1
-    Int shape_memGB = 2
-    Int shape_cpu_tier = if shape_cpu <= 2 then 2
-        else if shape_cpu <= 4 then 4
-        else if shape_cpu <= 8 then 8
-        else if shape_cpu <= 16 then 16
-        else if shape_cpu <= 32 then 32
-        else if shape_cpu <= 48 then 48
-        else if shape_cpu <= 64 then 64
-        else if shape_cpu <= 80 then 80
-        else 96
-    Int shape_mem_tier = if shape_memGB <= 16 then 2
-        else if shape_memGB <= 32 then 4
-        else if shape_memGB <= 64 then 8
-        else if shape_memGB <= 128 then 16
-        else if shape_memGB <= 256 then 32
-        else if shape_memGB <= 384 then 48
-        else if shape_memGB <= 512 then 64
-        else if shape_memGB <= 640 then 80
-        else 96
-    Int shape_cores = if shape_cpu_tier >= shape_mem_tier then shape_cpu_tier else shape_mem_tier
-    String machine_type = if shape_memGB <= shape_cores then "n2d-highcpu-~{shape_cores}"
-        else if shape_memGB <= shape_cores * 4 then "n2d-standard-~{shape_cores}"
-        else "n2d-highmem-~{shape_cores}"
-
-
-    command <<<
-    set -euo pipefail
-
-    # On PATH in the image via util/misc, so invoked bare.
-    collate_read_assignment_summaries.py \
-        ~{sep=" " prefix("--summary ", summaryFiles)} \
-        ~{sep=" " prefix("--cluster_id ", clusterIds)} \
-        --population ~{population} \
-        ~{true="" false="--no_all_clusters" emitAllClusters} \
-        --output "~{outputFilePrefix}.read_assignment.summary.collated.tsv"
-    >>>
-
-    output {
-        File collatedSummary = "~{outputFilePrefix}.read_assignment.summary.collated.tsv"
-    }
-
-    runtime {
-
-        predefinedMachineType: machine_type
-
-        preemptible: preemptible_tries
-        docker: docker
-        cpu: 1
-        memory: "2 GiB"
-        disks: "local-disk ~{diskGB} SSD"
-    }
-}

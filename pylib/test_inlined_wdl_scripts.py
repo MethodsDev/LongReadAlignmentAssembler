@@ -17,7 +17,7 @@ MARKER = "LRAA_INLINED_SCRIPT_EOF"
 
 # (wdl, task, util script)
 INLINED = [
-    ("WDL/LRAA-cell_cluster_guided.wdl", "split_pooled_quant_by_cluster",
+    ("WDL/subwdls/LRAA_singlecell_tasks.wdl", "split_pooled_quant_by_cluster",
      "util/sc/tracking_to_cluster_pseudobulk_exprs.py"),
 ]
 

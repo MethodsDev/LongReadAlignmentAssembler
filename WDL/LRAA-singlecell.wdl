@@ -134,6 +134,7 @@ import "LRAA-cell_cluster_guided.wdl" as ClusterGuided
 # here, before the initial pass, and threaded into every phase. The task lives beside
 # LRAA_quant_by_cluster's comparability argument rather than being duplicated here.
 import "LRAA_quant_by_cluster.wdl" as QuantByCluster
+import "subwdls/LRAA_singlecell_tasks.wdl" as SCTasks
 
 workflow LRAA_singlecell_wf {
   input {
@@ -659,7 +660,7 @@ workflow LRAA_singlecell_wf {
   # --no_all_clusters because there is one invocation here: the aggregate row would
   # restate the cluster row it aggregated.
   if (defined(LRAA_init.mergedReadAssignmentSummary)) {
-    call QuantByCluster.collate_read_assignment_summaries as collate_init_read_assignment_summary {
+    call SCTasks.collate_read_assignment_summaries as collate_init_read_assignment_summary {
       input:
         summaryFiles = [select_first([LRAA_init.mergedReadAssignmentSummary])],
         clusterIds = ["pseudobulk"],
@@ -962,7 +963,7 @@ workflow LRAA_singlecell_wf {
   File? gene_ambiguous_for_symbols = if run_cluster_guided then cluster_guided.sc_gene_ambiguous_sparse_tar_gz else build_init_gene_body.gene_ambiguous_sparse_dir_tgz
 
   if (emit_rdna_mask_bed) {
-    call build_rdna_mask_bed {
+    call SCTasks.build_rdna_mask_bed as build_rdna_mask_bed {
       input:
         genome = referenceGenome,
         docker = docker
@@ -1152,38 +1153,6 @@ workflow LRAA_singlecell_wf {
   }
 }
 
-
-task build_rdna_mask_bed {
-    # The rDNA mask an LRAA run builds for this genome (pylib/RdnaMask.py, default settings and
-    # bundled cassette), as a bed of the regions whose alignments LRAA discards.
-    input {
-        File genome
-        String docker
-        Int cpu = 4
-        Int memoryGB = 24
-    }
-    Int disk_size = ceil(size(genome, "GiB") * 3) + 20
-    command <<<
-        set -euo pipefail
-        # An image older than LRAA v0.54.0 has no build_rdna_mask_bed.py: emit no mask rather than
-        # fail the workflow.
-        if ! command -v build_rdna_mask_bed.py > /dev/null; then
-            echo "build_rdna_mask_bed.py not in this image (LRAA < v0.54.0): no rdna_mask_bed output" >&2
-            exit 0
-        fi
-        build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu}
-    >>>
-    output {
-        File? rdna_mask_bed = "rdna_mask.bed"
-    }
-    runtime {
-        docker: docker
-        cpu: cpu
-        memory: "~{memoryGB} GiB"
-        disks: "local-disk ~{disk_size} HDD"
-        preemptible: 3
-    }
-}
 
 
 task nucseq_requires_init_pass {
