@@ -7,9 +7,9 @@
 # Dockerfile.sc-base, not here.
 #
 # Tasks that need this image rather than the core one:
-#   run_seurat_from_gene_sparseM        (WDL/subwdls/LRAA-gene_sparseM_to_seurat_clusters.wdl)
-#   run_filter_good_cells               (WDL/subwdls/LRAA-filter_good_cells.wdl)
-#   sc_build_sparse_matrices[_from_tracking]
+#   run_seurat_from_gene_sparseM, run_filter_good_cells (WDL/subwdls/LRAA_singlecell_tasks.wdl)
+#   sc_build_sparse_matrices_from_tracking, sc_build_shard_sparse, merge_sc_shard_sparse,
+#   sc_build_gene_body_sparse
 #   LRAA_sqanti_like_reads_eval_task and the two multi-sample summary tasks
 #   RunSaturation                       (WDL/FSM_and_isoform_identifiability_saturation.wdl)
 

@@ -689,13 +689,11 @@ task emit_shared_chunk_plan {
     # single output is the geometry every consumer then applies with --chunk_plan, so
     # all of them cut at identical positions.
     #
-    # Called from THREE places, at most once per run: here as the fallback for a
-    # standalone per-cluster quant, and -- for a whole cluster-guided run -- once before
-    # phase 1 from LRAA-cell_cluster_guided.wdl or LRAA-singlecell.wdl, which then
-    # thread the file down so the initial pass, per-cluster discovery and the pooled
-    # final quant share ONE geometry. Defined here rather than in a subworkflow of its own
-    # because those two already import this file, and the task belongs beside the
-    # workflow whose comparability argument it exists to serve.
+    # Called here, at most once per run, as the fallback for a standalone per-cluster
+    # quant. (Until v0.54.0 the cluster-guided single-cell workflow also called it once
+    # before phase 1, so the initial pass, per-cluster discovery and the pooled final
+    # quant shared ONE geometry.) The task belongs beside the workflow whose
+    # comparability argument it exists to serve.
     input {
         File inputBAM
         File referenceGenome
