@@ -5,10 +5,13 @@ include ../../lraa_test_docker.mk
 
 # MINIWDL_CFG and MINIWDL_RUN come from the include above.
 
-test_wdls: check_test_image_revision test_full_sc_pipe_cluster_guided_scattered_wdl
+test_wdls: check_test_image_revision test_sc_scattered
 
-test_full_sc_pipe_cluster_guided_scattered_wdl:
-	$(MINIWDL_RUN) ../../../WDL/LRAA-singlecell.wdl -i singlecell-test-mode-cluster-guided.scattered.inputs.json -d sc_pipe_outdir-cluster-guided-scattered $(LRAA_WDL_DOCKER_CORE_SC) $(LRAA_WDL_EXTRA) --verbose
+# LRAA.wdl single_cell mode scattered over four contigs: per-contig shard matrices merged,
+# Seurat clusters, per-cluster pseudobulk split from the pooled quant.
+test_sc_scattered:
+	$(MINIWDL_RUN) ../../../WDL/LRAA.wdl -i LRAA_wf.sc.scattered.inputs.json -d sc_pipe_outdir-sc-scattered $(LRAA_WDL_DOCKER_CORE_SC) $(LRAA_WDL_EXTRA) --verbose
+	python3 ../sc_full_pipe/check_sc_outputs.py sc_pipe_outdir-sc-scattered
 
 
 clean: reclaim_root_owned

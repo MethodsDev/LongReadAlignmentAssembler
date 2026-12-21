@@ -1,0 +1,16 @@
+{
+  "LRAA_wf.sample_id": "${this.sample_id}",
+  "LRAA_wf.inputBAM": "${this.inputBAM}",
+  "LRAA_wf.referenceGenome": "${this.referenceGenome}",
+  "LRAA_wf.cell_clusters_tsv": "${this.cell_clusters_info}",
+  "LRAA_wf.single_cell": "${true}",
+  "LRAA_wf.quant_only": "${false}",
+  "LRAA_wf.sc_nucseq": "${false}",
+  "LRAA_wf.HiFi": "${this.LRAA_HiFi}",
+  "LRAA_wf.main_chromosomes": "${this.LRAA_main_chromosomes}",
+  "LRAA_wf.cell_barcode_tag": "CB",
+  "LRAA_wf.read_umi_tag": "XM",
+  "LRAA_wf.docker": "us-central1-docker.pkg.dev/methods-dev-lab/lraa/lraa-core:testing",
+  "LRAA_wf.docker_sc": "us-central1-docker.pkg.dev/methods-dev-lab/lraa/lraa-sc:testing",
+  "LRAA_wf.scattering": "by_chromosome"
+}

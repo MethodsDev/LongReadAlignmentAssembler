@@ -35,8 +35,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 SC_DIR = REPO / "util" / "sc"
 WDL_DIR = REPO / "WDL"
-FILTER_WDL = WDL_DIR / "subwdls" / "LRAA-filter_good_cells.wdl"
-# The run_filter_good_cells task itself (the subworkflow above calls it).
+# The run_filter_good_cells task; LRAA.wdl's single-cell block calls it.
 FILTER_TASK_WDL = WDL_DIR / "subwdls" / "LRAA_singlecell_tasks.wdl"
 
 # No `\s*` before the paren: `--fdr_threshold`'s help text reads "for emptyDrops
@@ -85,22 +84,22 @@ def seed_is_caller_supplied(src):
 
 
 def filter_subworkflow_callers():
-    """(path, source) for every WDL that imports the filter subworkflow."""
+    """(path, source) for every WDL that calls the run_filter_good_cells task."""
     out = []
     for path in sorted(WDL_DIR.rglob("*.wdl")):
         src = path.read_text()
-        if "LRAA-filter_good_cells.wdl" in src and path != FILTER_WDL:
+        if re.search(r"^\s*call\s+[\w.]*run_filter_good_cells\b", src, re.M):
             out.append((path, src))
-    assert out, "nothing imports LRAA-filter_good_cells.wdl any more"
+    assert out, "nothing calls run_filter_good_cells any more"
     return out
 
 
 def calls_missing_seed(src):
-    """Aliases of `FilterGoodCells` calls that do not bind `seed`."""
+    """Aliases of `run_filter_good_cells` calls that do not bind `seed`."""
     offenders = []
     for match in CALL_RE.finditer(src):
         callee = match.group(2)
-        if not callee.endswith("FilterGoodCells"):
+        if not callee.endswith("run_filter_good_cells"):
             continue
         indent = match.group(1)
         rest = src[match.end():]
@@ -138,10 +137,11 @@ def test_every_emptydrops_call_is_seeded(path):
 
 def test_the_filter_task_emits_the_seed_flag():
     """A declared input that never becomes a flag is the defect this guards."""
-    src = FILTER_WDL.read_text()
-    assert re.search(r"^\s*Int seed = \d+\s*$", src, re.M), (
-        "the filter subworkflow must declare `Int seed` WITH a default"
-    )
+    for path, src in filter_subworkflow_callers():
+        if re.search(r"^\s*seed = filter_seed\s*$", src, re.M):
+            assert re.search(r"^\s*Int filter_seed = \d+\s*$", src, re.M), (
+                "{} forwards filter_seed but does not declare it WITH a default".format(path.name)
+            )
     assert "--seed ~{seed}" in FILTER_TASK_WDL.read_text(), (
         "run_filter_good_cells declares a seed it never passes to "
         "filter_good_cells.R"

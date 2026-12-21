@@ -21,13 +21,10 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 WDL_FILES = [
     "WDL/LRAA.wdl",
-    "WDL/LRAA-cell_cluster_guided.wdl",
     "WDL/LRAA-merge_gtfs_from_sample_set.wdl",
     "WDL/LRAA_quant_by_cluster.wdl",
     "WDL/subwdls/Incorporate_gene_symbols.wdl",
     "WDL/subwdls/LRAA-build_sparse_matrices_from_tracking.wdl",
-    "WDL/subwdls/LRAA-filter_good_cells.wdl",
-    "WDL/subwdls/LRAA-gene_sparseM_to_seurat_clusters.wdl",
     "WDL/subwdls/LRAA_chunk_scatter.wdl",
     "WDL/subwdls/LRAA_singlecell_tasks.wdl",
     "WDL/subwdls/LRAA_runner.wdl",
@@ -110,7 +107,6 @@ def test_only_the_near_zero_tasks_stay_on_hdd():
         "LRAA_runner_task",
         "process_chunk",
         "lraa_merge_gtf_task",
-        "sc_build_sparse_matrices",
         "run_seurat_from_gene_sparseM",
         "partition_bam_by_cell_cluster",
     ],

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Checks a sc_nucseq run: the gene_full / spliced / unspliced / ambiguous matrices exist
-# for the init pass (and the final quant with --final), share one feature and one barcode
+# Checks a sc_nucseq run (LRAA.wdl single_cell mode, or the LRAA-singlecell.wdl wrapper):
+# the gene_full / spliced / unspliced / ambiguous matrices exist, share one feature and one barcode
 # list, and S + U + A equals gene_full entry for entry; the per-barcode table covers every
 # barcode and agrees with the matrices; clustering ran on gene_full with length-aware
 # variable genes.
@@ -9,9 +9,20 @@ import csv, glob, gzip, io, os, sys, tarfile
 
 from scipy.io import mmread
 
-run_dir = sorted(glob.glob(os.path.join(sys.argv[1], "*_LRAA_singlecell_wf")))[-1]
+run_dir = sorted(glob.glob(os.path.join(sys.argv[1], "*_LRAA_singlecell_wf"))
+                 + glob.glob(os.path.join(sys.argv[1], "*_LRAA_wf")))[-1]
 out = os.path.join(run_dir, "out")
-phases = ["init", "final"] if "--final" in sys.argv[2:] else ["init"]
+# output names: LRAA_wf's sc_gene_*, or the wrapper's former init_sc_gene_* names
+wrapper = run_dir.endswith("_LRAA_singlecell_wf")
+phases = ["init"] if wrapper else [None]
+
+
+def name(phase, rest):
+    """Output name: <phase>_sc_gene_full_... (wrapper) or sc_gene_full_... (LRAA_wf); the
+    gene-body tables are init_gene_body_* in the wrapper and sc_gene_body_* in LRAA_wf."""
+    if phase is None:
+        return rest if rest.startswith("sc_") else "sc_" + rest
+    return f"{phase}_{rest}"
 
 
 def one(name):
@@ -29,31 +40,32 @@ def matrix(name):
 
 
 for phase in phases:
-    full, features, barcodes = matrix(f"{phase}_sc_gene_full_sparse_tar_gz")
+    label = phase or "sc"
+    full, features, barcodes = matrix(name(phase, "sc_gene_full_sparse_tar_gz"))
     parts = {}
     for level in ("spliced", "unspliced", "ambiguous"):
-        m, f, b = matrix(f"{phase}_sc_gene_{level}_sparse_tar_gz")
-        assert f == features and b == barcodes, f"{phase} {level}: feature or barcode list differs from gene_full"
+        m, f, b = matrix(name(phase, f"sc_gene_{level}_sparse_tar_gz"))
+        assert f == features and b == barcodes, f"{label} {level}: feature or barcode list differs from gene_full"
         parts[level] = m
     resid = abs(parts["spliced"] + parts["unspliced"] + parts["ambiguous"] - full).max()
-    assert resid < 1e-6, f"{phase}: S + U + A differs from gene_full by {resid}"
+    assert resid < 1e-6, f"{label}: S + U + A differs from gene_full by {resid}"
 
-    with gzip.open(one(f"{phase}_gene_body_cell_stats"), "rt") as fh:
+    with gzip.open(one(name(phase, "gene_body_cell_stats")), "rt") as fh:
         rows = list(csv.DictReader(fh, delimiter="\t"))
-    assert [r["cell_barcode"] for r in rows] == barcodes, f"{phase}: cell stats do not cover the barcodes"
+    assert [r["cell_barcode"] for r in rows] == barcodes, f"{label}: cell stats do not cover the barcodes"
     col_sums = full.sum(axis=0).A1
     worst = max(abs(float(r["gene_full"]) - s) for r, s in zip(rows, col_sums))
-    assert worst < 1e-2, f"{phase}: cell stats gene_full off by {worst}"
-    with open(one(f"{phase}_gene_body_strand_check")) as fh:
+    assert worst < 1e-2, f"{label}: cell stats gene_full off by {worst}"
+    with open(one(name(phase, "gene_body_strand_check"))) as fh:
         (strand,) = list(csv.DictReader(fh, delimiter="\t"))
     assert int(strand["units"]) > 0 and int(strand["spliced_reads_checked"]) > 0, \
-        f"{phase}: strand check counted no spliced reads"
+        f"{label}: strand check counted no spliced reads"
     assert strand["verdict"] in ("stranded", "too_few_spliced_reads"), \
-        f"{phase}: the oriented fixture fails the strand check: {strand}"
-    print(f"{phase}: strand check {strand['spliced_reads_antisense']} of "
+        f"{label}: the oriented fixture fails the strand check: {strand}"
+    print(f"{label}: strand check {strand['spliced_reads_antisense']} of "
           f"{strand['spliced_reads_checked']} spliced reads antisense, {strand['verdict']}")
-    std, _, std_bc = matrix(f"{phase}_sc_gene_sparse_tar_gz")
-    print(f"{phase}: gene_full {full.shape[0]} genes x {full.shape[1]} barcodes, "
+    std, _, std_bc = matrix(name(phase, "sc_gene_sparse_tar_gz"))
+    print(f"{label}: gene_full {full.shape[0]} genes x {full.shape[1]} barcodes, "
           f"{full.sum():.0f} reads ({full.sum() / std.sum():.3f}x the gene matrix); "
           f"S {parts['spliced'].sum() / full.sum():.1%}, U {parts['unspliced'].sum() / full.sum():.1%}, "
           f"A {parts['ambiguous'].sum() / full.sum():.1%}")

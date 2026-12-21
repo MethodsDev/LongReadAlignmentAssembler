@@ -704,24 +704,14 @@ def test_lraa_gathers_every_mode_that_places_cuts():
 
 
 def test_singlecell_prefers_a_supplied_plan_then_the_gathered_one():
-    """Precedence, and that CLUSTER-GUIDED emission is untouched.
-
-    A supplied ``chunk_plan`` is what every phase applied, so it is what a sibling
-    run must be given. The gathered plan is the BASIC-mode fallback only: emitting
-    one in basic mode would move cut selection out of the initial pass's own
-    make_chunks, where it overlaps extraction, and gathering one in cluster-guided
-    mode would report the init pass's geometry as the run's when only the init pass
-    applied it.
-    """
+    """Precedence in the single-cell wrapper: a supplied ``chunk_plan`` is what the run
+    applied, so it is what a sibling run must be given; otherwise the geometry the run's
+    own chunking chose, gathered from its shards. No plan task is emitted: there are no
+    sibling cluster runs whose cuts must agree."""
 
     text = SINGLECELL_WDL.read_text()
-    assert "File? shared_chunk_plan = if defined(chunk_plan) then chunk_plan" in text
-    assert "else if run_cluster_guided then emit_run_chunk_plan.chunk_plan" in text
-    assert "else LRAA_init.gatheredChunkPlan" in text
-    # The emission gate is unchanged: basic mode still sets up no plan task.
-    assert "if (want_chunk_plan && !defined(chunk_plan)) {" in text
     assert (
-        "Boolean want_chunk_plan = run_cluster_guided\n"
-        "      && (scattering_per_cluster != \"off\" "
-        "|| scattering_final_quant != \"off\")" in text
+        "File? shared_chunk_plan = if defined(chunk_plan) then chunk_plan "
+        "else LRAA_sc.gatheredChunkPlan" in text
     )
+    assert "emit_shared_chunk_plan" not in text

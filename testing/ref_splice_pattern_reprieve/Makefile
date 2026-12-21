@@ -81,8 +81,9 @@ run_merge_unflagged/done: unflagged.gtf run_guided/done
 	    --pooled_gtf ../unflagged.gtf --output_gtf merged.gtf > merge.log 2>&1
 	touch $@
 
-# 8. the Terra merge task's own command (rendered from the WDL, run here without a
-#    container): refuses the unflagged pooled GTF, and merges it with config_update_json
+# 8. the Terra merge task's own command (LRAA-merge_gtfs_from_sample_set.wdl, rendered
+#    from the WDL, run here without a container): refuses the unflagged GTF, and merges
+#    it with config_update_json
 TASK_ENV = PATH=$(abspath ../..):$(abspath ../../util):$$PATH
 TASK_ARGS = ../$(D)/SIRVs1-7.genome.fa ../unflagged.gtf ../run_guided/guided.LRAA.ref-guided.gtf
 
@@ -97,7 +98,7 @@ run_merge_task_config/done: unflagged.gtf run_guided/done
 	rm -rf run_merge_task_config; mkdir -p run_merge_task_config
 	cd run_merge_task_config && ../render_merge_task.py $(TASK_ARGS) '{"allow_unflagged_LRAA_guide": true}' > task.sh && \
 	    $(TASK_ENV) bash task.sh > task.log 2>&1
-	test -s run_merge_task_config/S.LRAA.sc_merged.gtf
+	test -s run_merge_task_config/S.LRAA.merged.gtf
 	touch $@
 
 clean:

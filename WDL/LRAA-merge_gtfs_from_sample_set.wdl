@@ -121,7 +121,7 @@ LRAA_CONFIG_UPDATE_EOF
                            ~{if (oversimplify != "") then "--oversimplify '" + oversimplify + "'" else ""} \
                            --CPU auto \
                            --gtf ~{sep=' ' input_gtfs } \
-                           --output_gtf ~{sample_id}.LRAA.sc_merged.gtf  > command_output.log 2>&1
+                           --output_gtf ~{sample_id}.LRAA.merged.gtf  > command_output.log 2>&1
       ) || {
              echo "Command failed with exit code $?" >&2
              echo "Last 100 lines of output:" >&2
@@ -144,18 +144,18 @@ LRAA_CONFIG_UPDATE_EOF
           mv "$tmp" "$path"
       }
 
-      prepend_lraa_merge_header ~{sample_id}.LRAA.sc_merged.gtf
+      prepend_lraa_merge_header ~{sample_id}.LRAA.merged.gtf
 
-      if [[ -f ~{sample_id}.LRAA.sc_merged.gtf.tracking.tsv ]]; then
-          prepend_lraa_merge_header ~{sample_id}.LRAA.sc_merged.gtf.tracking.tsv
+      if [[ -f ~{sample_id}.LRAA.merged.gtf.tracking.tsv ]]; then
+          prepend_lraa_merge_header ~{sample_id}.LRAA.merged.gtf.tracking.tsv
       fi
 
     >>>
 
 
     output {
-        File mergedGTF = "~{sample_id}.LRAA.sc_merged.gtf"
-        File? mergedTracking = "~{sample_id}.LRAA.sc_merged.gtf.tracking.tsv"
+        File mergedGTF = "~{sample_id}.LRAA.merged.gtf"
+        File? mergedTracking = "~{sample_id}.LRAA.merged.gtf.tracking.tsv"
     }
 
     runtime {

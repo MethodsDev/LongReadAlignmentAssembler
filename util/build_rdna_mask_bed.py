@@ -15,8 +15,8 @@ __<output_prefix>.rdna_mask_cache/rdna_mask.<key>.bed). For another organism giv
 --rdna_mask_fasta, as for LRAA.
 
 Needs minimap2 on the PATH. Aligning the ~43 kb cassette to GRCh38 takes about 1.5 min on 4 threads
-and 14 GB of memory (minimap2 indexes the genome). LRAA-singlecell.wdl emits this bed as its
-rdna_mask_bed output.
+and 14 GB of memory (minimap2 indexes the genome). LRAA.wdl in single_cell mode emits this bed
+as its rdna_mask_bed output.
 
 When the genome has no rDNA-like sequence the bed is written empty: a mask with no regions.
 """

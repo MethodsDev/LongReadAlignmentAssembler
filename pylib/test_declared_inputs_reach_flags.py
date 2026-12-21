@@ -112,20 +112,6 @@ DIVERGENT_CALL_INPUTS = {
         # scattered call cannot carry one.
         "region": "requires scattering=off by validate_scattering",
     },
-    # LRAA_by_cluster (per-cluster discovery) and LRAA_final_quant (quant_only = true
-    # over the whole bam).
-    ("LRAA-cell_cluster_guided.wdl", "LRAA_wf"): {
-        # LRAA.wdl calls calibrate_TSS_cap_signature only when !quant_only, so a
-        # quant_only call has nothing to hand a calibration to.
-        "internal_cap_calibration_json": "unused when quant_only: cap calibration is gated on !quant_only in LRAA.wdl",
-        # LRAA reads --cell_list only into CELL_ROSTER, consulted only by
-        # run_transcript_assembly's min_monoexonic_supporting_cells filter: discovery.
-        "cell_list": "unused when quant_only: read only by discovery's monoexonic cell filter",
-        # A cluster discovery run quantifies a cluster partition; LRAA_wf counts the bam
-        # it is handed, and the whole-library count would be the wrong TPM denominator
-        # there (LRAA-singlecell.wdl num_total_reads).
-        "num_total_reads": "whole-library denominator; refused to the partition runs by LRAA-singlecell.wdl's num_total_reads contract",
-    },
 }
 
 
@@ -480,7 +466,7 @@ def _wdl_files():
 # The 3' weighting knob was the instance. ``LRAA_wf`` declared
 # ``no_weight_reads_by_3prime_agreement`` and delivered it correctly -- as the flag
 # via subwdls/LRAA_runner.wdl, and as a ``--config_update`` override per chunk leaf
-# via subwdls/LRAA_chunk_scatter.wdl -- but LRAA-singlecell.wdl,
+# via subwdls/LRAA_chunk_scatter.wdl -- but LRAA-singlecell.wdl, the former
 # LRAA-cell_cluster_guided.wdl and LRAA_quant_by_cluster.wdl never declared it, so
 # on EVERY single-cell path there was no way to turn 3' weighting off. No entry
 # point exposes a generic ``--config_update`` input either, so there was no escape
@@ -816,7 +802,6 @@ def test_the_3prime_carrier_set_is_what_we_think_it_is():
         # entry points -- launchable, so each must expose the knob
         "LRAA.wdl",
         "LRAA-singlecell.wdl",
-        "LRAA-cell_cluster_guided.wdl",
         "LRAA_quant_by_cluster.wdl",
         # delivery -- where it becomes a command line
         "LRAA_runner.wdl",
@@ -824,17 +809,16 @@ def test_the_3prime_carrier_set_is_what_we_think_it_is():
     }, carrying
 
 
-def test_surface_e_catches_a_dropped_forward_on_one_call_of_two():
-    """The other half of the rule: declared up top, dropped on one edge.
+def test_surface_e_catches_a_dropped_forward():
+    """The other half of the rule: declared up top, dropped on the edge.
 
-    ``LRAA-cell_cluster_guided.wdl`` forwards to both of its phases. Dropping just
-    the discovery one would leave the final quant weighting reads differently from
-    the models it is quantifying -- a divergence that produces numbers rather than
-    an error, so nothing downstream would report it.
+    ``LRAA-singlecell.wdl`` declares the knob and forwards it to LRAA_wf. Dropping
+    the forward leaves the knob declared and inert -- a divergence that produces
+    numbers rather than an error, so nothing downstream would report it.
     """
 
     sources = {p: _strip_comments(p.read_text()) for p in _wdl_files()}
-    target = WDL_DIR / "LRAA-cell_cluster_guided.wdl"
+    target = WDL_DIR / "LRAA-singlecell.wdl"
     mutated, n = re.subn(
         r"^\s*" + THREE_PRIME_FLAG + r"\s*=\s*" + THREE_PRIME_FLAG + r"\s*,\s*\n",
         "",
@@ -846,7 +830,7 @@ def test_surface_e_catches_a_dropped_forward_on_one_call_of_two():
     sources[target] = mutated
 
     assert flag_reachability_offenders(sources=sources) == {
-        "LRAA-cell_cluster_guided.wdl::LRAA_by_cluster": (
+        "LRAA-singlecell.wdl::LRAA_sc": (
             "declares {} but does not forward it".format(THREE_PRIME_FLAG)
         )
     }
@@ -870,16 +854,15 @@ def test_surface_e_catches_an_entry_point_that_never_declares_the_flag():
     assert n == 1, "LRAA-singlecell.wdl no longer declares the flag"
 
     # The point of the test: the guard itself, run over a tree where only that one
-    # declaration is missing, must name both of this entry point's LRAA-reaching
-    # calls. Asserting the deletion happened would prove nothing about the guard.
+    # declaration is missing, must name this entry point's LRAA-reaching
+    # call. Asserting the deletion happened would prove nothing about the guard.
     sources = {path: _strip_comments(path.read_text()) for path in _wdl_files()}
     sources[WDL_DIR / "LRAA-singlecell.wdl"] = reverted
 
     offenders = flag_reachability_offenders(sources=sources)
     expected = "does not declare {}".format(THREE_PRIME_FLAG)
     assert offenders == {
-        "LRAA-singlecell.wdl::LRAA_init": expected,
-        "LRAA-singlecell.wdl::cluster_guided": expected,
+        "LRAA-singlecell.wdl::LRAA_sc": expected,
     }, offenders
 
     # ...and the unmutated tree is clean, so the assertion above is about the

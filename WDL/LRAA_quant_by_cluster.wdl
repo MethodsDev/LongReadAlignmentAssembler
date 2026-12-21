@@ -14,15 +14,14 @@ import "subwdls/LRAA_singlecell_tasks.wdl" as SCTasks
 # 3. Normalize the merged BAM (final normalization)
 # 4. Quantify each original BAM in parallel using the normalized merged BAM for splice graph construction
 #
-# NOT USED BY THE SINGLE-CELL PIPELINE since the cluster-guided final quant became one
-# pooled quant-only pass (LRAA-cell_cluster_guided.wdl LRAA_final_quant). Quantified per
+# NOT USED BY THE SINGLE-CELL PIPELINE: single-cell mode (LRAA.wdl, single_cell = true)
+# runs one pooled LRAA over all cells and splits that quant by cluster. Quantified per
 # cluster, each cluster's EM divides its ambiguous reads by that cluster's own isoform
 # proportions, so pseudo-replicates within a cluster share that prior and between-cluster
 # differential-usage tests report differences the prior put there. This workflow remains
-# as a standalone entry point for per-cluster quantification, and as the home of two
-# tasks the single-cell workflows import: emit_shared_chunk_plan and
-# collate_read_assignment_summaries. Comments below that describe what the cluster-guided
-# workflow passes here describe the former wiring.
+# as a standalone entry point for per-cluster quantification. Comments below that
+# describe what the cluster-guided workflow (removed after LRAA v0.54.0) passed here
+# describe the former wiring.
 
 workflow LRAA_quant_by_cluster {
     input {
@@ -105,8 +104,7 @@ workflow LRAA_quant_by_cluster {
         # WORKING disk for the per-cluster LRAA_wf calls below: they hand it to
         # subwdls/LRAA_runner.wdl, which spends it as `disks: "local-disk N SSD"` --
         # not the boot disk, which that task pins at 30. 256 is the same default
-        # LRAA.wdl, LRAA-singlecell.wdl and LRAA-cell_cluster_guided.wdl already
-        # carry, so leaving it unset changes nothing about how this workflow ran
+        # LRAA.wdl and LRAA-singlecell.wdl carry, so leaving it unset changes nothing about how this workflow ran
         # before; a caller that already holds the value can now raise it.
         Int diskSizeGB = 256
         

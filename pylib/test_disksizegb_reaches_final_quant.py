@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 
-"""`diskSizeGB` must survive every hop from the cluster-guided entrypoint to `disks:`.
+"""`diskSizeGB` must survive every hop from each entrypoint to `disks:`.
 
 A declared-but-unbound resource input is the worst failure mode this repo has:
 the caller sets a number, the run accepts it, and then a task dies on a full
 disk while its inputs report that the request was honoured. That is not
-hypothetical -- LRAA-cell_cluster_guided.wdl declared `Int diskSizeGB = 256` and
+hypothetical -- the former LRAA-cell_cluster_guided.wdl declared `Int diskSizeGB = 256` and
 bound it nowhere, so raising it bought nothing. miniwdl reported it the whole
 time ("UnusedDeclaration, nothing references Int diskSizeGB") and it stayed.
 
@@ -15,8 +15,8 @@ calls but not others -- LRAA_quant_by_cluster.wdl's final quant was exactly
 that -- is silent again. So the assertion here is the whole path, hop by hop,
 ending at the runtime attribute that actually spends the number:
 
-    LRAA_cell_cluster_guided
-      -> LRAA_wf                         (final pooled quant, and per-cluster discovery)
+    LRAA_singlecell_wf                   (deprecated single-cell wrapper)
+      -> LRAA_wf
         -> LRAA_runner
           -> LRAA_runner_task            disks: "local-disk ~{diskSizeGB} HDD"
 
@@ -42,8 +42,7 @@ WDL_DIR = REPO / "WDL"
 # (importing document, the call to inspect). Each call's callee is LRAA.wdl or
 # the next entry's document.
 HOPS = [
-    ("LRAA-cell_cluster_guided.wdl", "LRAA_final_quant"),
-    ("LRAA-cell_cluster_guided.wdl", "LRAA_by_cluster"),
+    ("LRAA-singlecell.wdl", "LRAA_sc"),
     ("LRAA_quant_by_cluster.wdl", "LRAA_quant_cluster"),
     # LRAA.wdl reaches the runner two ways -- chromosome-sharded and direct --
     # and a run takes exactly one of them, so both have to carry the value.
@@ -113,8 +112,7 @@ def test_chain_defaults_agree():
     """
 
     seen = {}
-    for rel in ["LRAA.wdl", "LRAA-singlecell.wdl", "LRAA-cell_cluster_guided.wdl",
-                "LRAA_quant_by_cluster.wdl"]:
+    for rel in ["LRAA.wdl", "LRAA-singlecell.wdl", "LRAA_quant_by_cluster.wdl"]:
         workflow = _load(rel).workflow
         decl = next((d for d in workflow.inputs or [] if d.name == RESOURCE), None)
         assert decl is not None, f"{rel} declares no {RESOURCE}"

@@ -29,9 +29,9 @@ LRAA_TEST_DOCKER_ORF ?= $(LRAA_TEST_REGISTRY)/lraa-orf:$(LRAA_TEST_TAG)
 # :latest default and half the run tests the last release.  Pass the set that
 # matches the workflow being run --
 #
-#   LRAA.wdl, LRAA-merge_gtfs_from_sample_set.wdl,
+#   LRAA.wdl (bulk), LRAA-merge_gtfs_from_sample_set.wdl,
 #   subwdls/Incorporate_gene_symbols.wdl        $(LRAA_WDL_DOCKER)
-#   LRAA-cell_cluster_guided.wdl,
+#   LRAA.wdl with single_cell=true,
 #   LRAA-singlecell.wdl                         $(LRAA_WDL_DOCKER_CORE_SC)
 #   LRAA-ORF-prediction.wdl                     $(LRAA_WDL_DOCKER_ORF)
 #
@@ -46,12 +46,12 @@ LRAA_WDL_DOCKER_ORF = docker=$(LRAA_TEST_DOCKER_ORF)
 # A/B-ing one knob without editing a tracked inputs JSON.  miniwdl applies
 # command-line inputs after -i, so these WIN over the JSON.
 #
-#   make test_full_sc_pipe_cluster_guided_wdl_QOnly \
+#   make test_sc_quant_only \
 #       LRAA_WDL_EXTRA="chunkMemoryGB=4 chunkMakeChunksMemoryGB=4"
 #
 # UNQUALIFIED names, exactly like the docker= override beside them: miniwdl's
 # command line takes the bare input name and REJECTS a workflow-qualified one
-# ("No such input to LRAA_singlecell_wf: LRAA_singlecell_wf.chunkCpu").  The
+# ("No such input to LRAA_wf: LRAA_wf.chunkCpu").  The
 # `Workflow.input` form is a JSON-file convention only.
 LRAA_WDL_EXTRA ?=
 

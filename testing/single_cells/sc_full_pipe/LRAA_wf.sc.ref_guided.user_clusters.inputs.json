@@ -1,0 +1,37 @@
+{
+    # LRAA.wdl single-cell mode on the chr19 2 Mb fixture. Resource sizes as in the
+    # singlecell-test-mode-basic.* inputs (measured on this fixture; see the comments there).
+    # User-supplied cell clusters (cell_clusters_tsv): no empty-droplet filter, no Seurat;
+    # the pseudobulk split uses the supplied clusters.
+    "LRAA_wf.single_cell" : true,
+    "LRAA_wf.chunkCpu" : 2,
+    "LRAA_wf.chunkMemoryGB" : 4,
+    "LRAA_wf.chunkMakeChunksCpu" : 2,
+    "LRAA_wf.chunkMakeChunksMemoryGB" : 4,
+    "LRAA_wf.chunkMergeCpu" : 1,
+    "LRAA_wf.chunkMergeMemoryGB" : 4,
+    "LRAA_wf.approx_MB_per_cut" : 0.2,
+    "LRAA_wf.approx_MB_per_cut_wiggle_window" : 0.05,
+    "LRAA_wf.cpu" : 4,
+    "LRAA_wf.cpuScattered" : 4,
+    "LRAA_wf.memoryGBbuildSparseMatrices" : 4,
+    "LRAA_wf.memoryGBFilterCells" : 4,
+    "LRAA_wf.memoryGBSeurat" : 4,
+    "LRAA_wf.sample_id" : "test_sc_wdl_user_clusters",
+    "LRAA_wf.referenceGenome" : "data/chr19.genome.2M.fa",
+    "LRAA_wf.inputBAM" : "data/chr19.2M.bam",
+    "LRAA_wf.annot_gtf" : "data/chr19.2M.annot.gtf.gz",
+    "LRAA_wf.ref_annot_gtf_source_gene_symbols" : "data/chr19.2M.annot.gtf.gz",
+    "LRAA_wf.HiFi" : true,
+    "LRAA_wf.memoryGB" : 2,
+    "LRAA_wf.memoryGBPerWorkerScattered" : 2,
+    "LRAA_wf.enable_filter_good_cells" : false,
+    "LRAA_wf.min_cells" : 1,
+    "LRAA_wf.min_features" : 1,
+    "LRAA_wf.percent_mt_max" : 20.0,
+    "LRAA_wf.mt_pattern" : "^MT-",
+    "LRAA_wf.npcs" : 12,
+    "LRAA_wf.resolution" : 0.6,
+    "LRAA_wf.n_variable_features" : 2000,
+    "LRAA_wf.cell_clusters_tsv" : "data/cell_clusters.txt"
+}

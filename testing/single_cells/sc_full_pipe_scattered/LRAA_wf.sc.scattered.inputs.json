@@ -1,0 +1,33 @@
+{
+    # LRAA.wdl single-cell mode on the chr1/2/3/M PBMC mini fixture, scattered by chromosome:
+    # per-contig shard matrices merged, Seurat clusters, per-cluster pseudobulk.
+    # Chunk sizes as in the former cluster-guided inputs (measured on these fixtures).
+    "LRAA_wf.single_cell" : true,
+    "LRAA_wf.chunkCpu" : 2,
+    "LRAA_wf.chunkMemoryGB" : 4,
+    "LRAA_wf.chunkMakeChunksCpu" : 2,
+    "LRAA_wf.chunkMakeChunksMemoryGB" : 4,
+    "LRAA_wf.chunkMergeCpu" : 1,
+    "LRAA_wf.chunkMergeMemoryGB" : 4,
+    "LRAA_wf.cpuScattered" : 2,
+    "LRAA_wf.cpu" : 2,
+    "LRAA_wf.memoryGBSeurat" : 4,
+    "LRAA_wf.memoryGBFilterCells" : 4,
+    "LRAA_wf.memoryGBbuildSparseMatrices" : 4,
+    "LRAA_wf.sample_id" : "test_sc_scattered_wdl",
+    "LRAA_wf.referenceGenome" : "data/chr1_2_3_M.mini.genome.fa",
+    "LRAA_wf.inputBAM" : "data/chr1_2_3_M.PBMCs.mini.bam",
+    "LRAA_wf.annot_gtf" : "data/chr1_2_3_M.mini.gtf.gz",
+    "LRAA_wf.HiFi" : true,
+    "LRAA_wf.main_chromosomes" : "chr1 chr2 chr3 chrM",
+    "LRAA_wf.memoryGB" : 2,
+    "LRAA_wf.memoryGBPerWorkerScattered" : 2,
+    "LRAA_wf.enable_filter_good_cells" : false,
+    "LRAA_wf.min_cells" : 1,
+    "LRAA_wf.min_features" : 1,
+    "LRAA_wf.percent_mt_max" : 20.0,
+    "LRAA_wf.mt_pattern" : "^MT-",
+    "LRAA_wf.npcs" : 12,
+    "LRAA_wf.resolution" : 0.6,
+    "LRAA_wf.n_variable_features" : 2000
+}

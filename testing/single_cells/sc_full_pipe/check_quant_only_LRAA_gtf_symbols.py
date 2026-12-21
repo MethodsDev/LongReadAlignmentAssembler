@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-# Checks a basic quant_only run quantified against an LRAA-built GTF (LRAA ids, not
+# Checks a single-cell quant_only run (LRAA.wdl single_cell mode or the LRAA-singlecell.wdl
+# wrapper) quantified against an LRAA-built GTF (LRAA ids, not
 # reference ids): gffcompare must have run so the LRAA features get gene names, and
 # splice-pattern features must keep their hash codes whether named or not.
 
 import glob, gzip, os, sys, tarfile
 
-run_dir = sorted(glob.glob(os.path.join(sys.argv[1], "*_LRAA_singlecell_wf")))[-1]
+run_dir = sorted(glob.glob(os.path.join(sys.argv[1], "*_LRAA_singlecell_wf"))
+                 + glob.glob(os.path.join(sys.argv[1], "*_LRAA_wf")))[-1]
 out = os.path.join(run_dir, "out")
 
 tracking = glob.glob(os.path.join(out, "incl_gene_symbols_gffcompare_tracking", "*"))

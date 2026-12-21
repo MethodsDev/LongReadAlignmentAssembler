@@ -200,15 +200,15 @@ def test_the_reservation_covers_what_the_script_can_run(workers, extra_threads, 
 
 
 
-def test_the_single_cell_workflow_widens_only_its_initial_partition():
-    """The fan-out has to REACH the workflow that motivated it, and only there.
+def test_the_single_cell_workflow_widens_its_one_partition():
+    """The fan-out has to REACH the workflow that motivated it.
 
-    A knob on LRAA.wdl alone ships nothing: the reported case is a single-cell run,
-    and LRAA-singlecell.wdl calls LRAA_wf three ways -- once for the initial
-    full-library phase, then once per cluster from LRAA-cell_cluster_guided.wdl and
-    LRAA_quant_by_cluster.wdl. Only the first should widen. The per-cluster calls run
-    14 to 32 times for seconds each, and a 22-core reservation there cannot be placed
-    until the box drains, which is the regression that cut this task's cpu to 5.
+    A knob on LRAA.wdl alone ships nothing: the reported case is a single-cell run.
+    LRAA-singlecell.wdl (the deprecated wrapper) calls LRAA_wf once, for the one
+    full-library run, and forwards initial_partition_workers to it. The per-cluster
+    quant workflow (LRAA_quant_by_cluster.wdl) keeps its own knob, default 1: its runs
+    are 14 to 32 per library, and locally miniwdl puts all of them on ONE host where a
+    multiplied reservation cannot be placed until the box drains.
 
     Asserted on the wiring rather than on a run, because reaching this in a real
     invocation costs a whole-library partition -- but the failure mode is silent
@@ -218,12 +218,8 @@ def test_the_single_cell_workflow_widens_only_its_initial_partition():
     sc = (REPO / "WDL" / "LRAA-singlecell.wdl").read_text()
     top = (REPO / "WDL" / "LRAA.wdl").read_text()
 
-    # the single-cell workflow declares it and forwards it to the initial call. 2, not
-    # the measured knee of 4: cpu is workers * (-@ + 1) + 2, so 2 asks 12 and fits a
-    # 16-core machine while 4 asks 22 and forces a 32-core instance to be billed for
-    # the whole task, buying the 18 s between 1:13.8 and 0:55.8. Pinned because either
-    # number is defensible and the reason for choosing between them is not recoverable
-    # from the value.
+    # 2, not the measured knee of 4: cpu is workers * (-@ + 1) + 2, so 2 asks 12 and
+    # fits a 16-core machine while 4 asks 22 and forces a 32-core instance.
     assert "Int initial_partition_workers = 2" in sc
     assert "partition_workers = initial_partition_workers" in sc
 
@@ -231,16 +227,9 @@ def test_the_single_cell_workflow_widens_only_its_initial_partition():
     assert "Int partition_workers = 1" in top
     assert "partition_workers = partition_workers" in top
 
-    # the per-cluster paths take a SEPARATE knob, because the cost differs: the initial
-    # partition is one task widened once, while this one is billed 14 to 32 times over,
-    # and locally miniwdl puts all of them on ONE host where the multiplied reservation
-    # cannot be placed until the box drains.
-    assert "Int cluster_partition_workers = 1" in sc
-    assert "cluster_partition_workers = cluster_partition_workers" in sc
-    for name in ("LRAA-cell_cluster_guided.wdl", "LRAA_quant_by_cluster.wdl"):
-        text = (REPO / "WDL" / name).read_text()
-        assert "Int cluster_partition_workers = 1" in text, name
-        assert "partition_workers = cluster_partition_workers" in text, name
+    text = (REPO / "WDL" / "LRAA_quant_by_cluster.wdl").read_text()
+    assert "Int cluster_partition_workers = 1" in text
+    assert "partition_workers = cluster_partition_workers" in text
 
 def test_the_pool_is_held_inside_the_reservation(inputs, tmp_path):
     """A cpu declaration is a promise to the scheduler; the pool must fit inside it.
