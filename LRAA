@@ -2395,7 +2395,8 @@ def main():
     GenomeBuild.resolve(
         _load_config_update_file(args.config_update) if args.config_update else ()
     )
-    if not os.environ.get("LRAA_CHUNKED_PIPELINE_WORKER"):
+    # (a missing --genome is reported where it is opened)
+    if not os.environ.get("LRAA_CHUNKED_PIPELINE_WORKER") and os.path.exists(args.genome):
         try:
             GenomeBuild.check_genome(GenomeBuild.fai_lengths(args.genome))
         except GenomeBuild.GenomeBuildMismatch as e:
