@@ -2482,6 +2482,15 @@ def main():
     # there. Chunk workers skip it: their guide is a slice of the one checked here.
     import ChunkedRun
 
+    # Refused here as well as in _run_chunked_mode, before the immune-gene step below
+    # reads any input.
+    if args.chunk and args.bam_for_sg:
+        sys.exit(
+            "Error: --bam_for_sg is not available with the chunked pipeline: every chunk "
+            "normalizes its own reads for the splice graph. Drop --bam_for_sg, or run "
+            "with --no_chunk."
+        )
+
     # Count-only immune genes (pylib/CountedGenes.py): taken out of the annotation, and
     # masked from the reads, before anything reads either. Top-level run only; a chunk
     # worker gets its slice of the mask by path in its --config_update file.
@@ -2498,7 +2507,11 @@ def main():
                 os.path.dirname(os.path.abspath(output_prefix)),
                 "__{}.counted_genes".format(_safe_token(os.path.basename(output_prefix))),
             ),
-            genome_lengths=GenomeBuild.fai_lengths(genome_fasta_filename),
+            genome_lengths=(
+                GenomeBuild.fai_lengths(genome_fasta_filename)
+                if os.path.exists(genome_fasta_filename)
+                else None
+            ),
         )
         if COUNTED_GENES_RUN is not None:
             if input_gtf:
