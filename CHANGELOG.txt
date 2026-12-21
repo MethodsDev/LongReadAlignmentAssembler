@@ -37,6 +37,13 @@ outputs are gone.
 - Cluster-guided isoform discovery is removed: WDL/LRAA-cell_cluster_guided.wdl, the
   single_cell_pipe_mode = "cluster-guided" mode of LRAA-singlecell.wdl and its Dockstore entry.
   Use LRAA v0.54.0 to reproduce an earlier cluster-guided result.
+- Per-cluster quantification is removed: WDL/LRAA_quant_by_cluster.wdl, LRAA's --bam_for_priors,
+  ChunkedRun's --bam_for_sg and --bam_for_priors, and LRAA_wf's internal_bam_for_sg /
+  internal_bam_for_priors inputs (and their _index companions). LRAA refuses --bam_for_sg with
+  chunking; it is still accepted with --no_chunk. Single-cell mode gives per-cluster counts from
+  the one pooled quant (above); to quantify one cluster on its own, quantify that cluster's BAM
+  with LRAA.wdl or LRAA --quant_only like any sample. --chunk_plan / --emit_cut_plan
+  (internal_chunk_plan) and --bam_for_cut_selection remain.
 - Single-cell mode is part of WDL/LRAA.wdl: set single_cell = true. One LRAA run over the whole
   library (de novo, ref-guided with annot_gtf, or quant_only), then the cell-by-gene, isoform and
   splice-pattern matrices; with sc_nucseq, gene-body counts and the gene_full / spliced /

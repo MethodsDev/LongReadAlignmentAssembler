@@ -22,7 +22,6 @@ REPO = Path(__file__).resolve().parents[1]
 WDL_FILES = [
     "WDL/LRAA.wdl",
     "WDL/LRAA-merge_gtfs_from_sample_set.wdl",
-    "WDL/LRAA_quant_by_cluster.wdl",
     "WDL/subwdls/Incorporate_gene_symbols.wdl",
     "WDL/subwdls/LRAA-build_sparse_matrices_from_tracking.wdl",
     "WDL/subwdls/LRAA_chunk_scatter.wdl",
@@ -184,5 +183,5 @@ def test_runner_is_spot_and_the_terminal_tasks_are_not():
     bodies = {name: body for _, name, body in TASKS}
     assert "Int preemptible_tries = 2" in bodies["LRAA_runner_task"]
     assert "preemptible: preemptible_tries" in _runtime(bodies["LRAA_runner_task"])
-    for name in ("make_chunks", "merge_chunks", "emit_shared_chunk_plan"):
+    for name in ("make_chunks", "merge_chunks"):
         assert "preemptible: 0" in _runtime(bodies[name]), name

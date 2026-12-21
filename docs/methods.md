@@ -254,10 +254,9 @@ Notable keys include:
   supplied (`LRAA:1874-1896`). Related: `stream_reads_rescue_unassigned`,
   `stream_reads_rescue_unassigned_to_targets`. XW coverage-normalization weights are
   honoured unconditionally and have no setting: `--bam` must be the full library, while a
-  supplied `--bam_for_sg` or `--bam_for_priors` must already be normalized, so a weight is
-  present exactly where thinning happened. `--bam_for_priors` names the BAM the first
-  assignment pass estimates abundances from, separating that role from splice-graph
-  evidence; supplying none leaves prior behaviour unchanged. See `docs/streaming_quantification.md`.
+  supplied `--bam_for_sg` must already be normalized, so a weight is present exactly where
+  thinning happened. `--bam_for_sg` is for unchunked runs (`--no_chunk`); the chunked pipeline
+  normalizes each chunk itself and refuses it. See `docs/streaming_quantification.md`.
 - Debug: `--debug` enables extensive intermediate artifacts.
 
 Splice-graph parameters are set via `Splice_graph.init_sg_params(...)` inside `LRAA` to keep

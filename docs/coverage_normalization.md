@@ -145,9 +145,9 @@ scarce-junction exemption described at :95-101, where peak retained depth across
 high-expression loci ran to 1.78x the target, and through ordinary sampling variation. The target
 is a target and not a bound, so `p2 < 1` follows without any pooling.
 
-Pooling is what makes a second thinning both likely and material. The per-cluster quant path
-(`WDL/LRAA_quant_by_cluster.wdl`; the single-cell pipeline's final quant before it became one
-pooled pass) normalizes per cluster, merges, then normalizes the merged file, so pass 2 sees the summed depth
+Pooling is what makes a second thinning both likely and material. The per-cluster quant workflow
+(`LRAA_quant_by_cluster.wdl`, since removed)
+normalized per cluster, merged, then normalized the merged file, so pass 2 saw the summed depth
 of every cluster — a locus at target in each of 31 clusters arrives at the merge far above it, and
 is thinned again against the same per-read draw.
 
@@ -169,7 +169,7 @@ identity bump so checkpointed BAMs from the correlated sampler are not reused. W
 independent second draw the existing `prior_weight / probability` composition is the correct
 conditional Horvitz-Thompson estimator; the arithmetic in the file is right, only the draw is not.
 
-**The three BAMs have roles, and each is checked against its own.** Weighting is not a mode with a
+**The two BAMs have roles, and each is checked against its own.** Weighting is not a mode with a
 setting; it is a property of the data, and what makes that safe is that each input's role fixes
 whether a weight can be there (`LRAA:145-222,2393-2428`):
 
@@ -177,20 +177,14 @@ whether a weight can be there (`LRAA:145-222,2393-2428`):
 |---|---|---|
 | `--bam` | the full library — reported counts are scaled by it | must **not** carry `XW` |
 | `--bam_for_sg` | the splice-graph evidence, taken as given | must carry `XW` |
-| `--bam_for_priors` | the pass-1 abundance evidence, taken as given | must carry `XW` |
 
 `--bam` is what `num_total_reads` counts and what the streaming pass sums assignments over, so a
 thinned BAM there would report per-retained-read quantities indistinguishable from full-library
 ones and emit a tracking file covering part of the library while looking complete. `--bam_for_sg`
-and `--bam_for_priors` are the inputs that exist for thinned data, and an untagged one would be
-read as though its survivors were the whole library. All three are refused at startup, because
-none of these is detectable downstream — that is what makes each a validation error rather than a
+is the input that exists for thinned data, and an untagged one would be read as though its
+survivors were the whole library. Both are refused at startup, because neither is detectable
+downstream — that is what makes each a validation error rather than a
 result to be interpreted.
-
-An unweighted priors BAM is the least visible of the three: theta would be estimated
-with every read weighing 1, giving a different prior for pass-2 apportionment with no
-crash and no anomaly in the output. Hence the startup refusal, which names the flag and
-its role (`LRAA:2387-2395`).
 
 **XW weighting is honoured everywhere, including EM — the sg BAM is confined by which consumer
 READS it, not by a code boundary.** An earlier version of this section claimed
@@ -213,10 +207,10 @@ its gates mix EM-derived quantities with integer tallies that cannot follow a we
 
 So the reason a doubly-normalized `--bam_for_sg` cannot perturb an abundance is NOT that the
 weight is structurally confined. It is that **the sg BAM is read only for graph construction.**
-The weights that reach EM come from the BAM being quantified and the BAM supplying theta:
-`--bam` is refused if it carries `XW` at all, so its reads weigh exactly 1 in EM; and
-`--bam_for_priors` carries SINGLE-pass weights, which the measurement above found accurate to
-0.08 %. Both are correct inputs to a weighted EM. The compounded 4.53x weights are summed by an
+The weights that reach EM come from the BAM being quantified and, under streaming, the pass-1
+BAM: `--bam` is refused if it carries `XW` at all, so its reads weigh exactly 1 in EM. (In the
+removed per-cluster workflow, pass 1 read a separate per-cluster BAM carrying SINGLE-pass weights,
+which the measurement above found accurate to 0.08 %.) The compounded 4.53x weights are summed by an
 arithmetic consumer — `Splice_graph.py:608` sums them into the graph counters — but by no
 QUANTIFICATION consumer, which is why the effect stays topology-mediated rather than landing in
 an abundance.
@@ -244,13 +238,9 @@ So a compounded weight in the sg BAM can change which features the graph contain
 an abundance is MEDIATED through the candidate isoform set the graph defines, as the exposure
 below describes.
 
-**Three consumers resolve independently against the one graph.** The sg BAM supplies the node and
-edge set; it does not supply anyone's multipaths. The cluster-merged GTF's isoforms, the priors
-reads (`LRAA:6288`, `_first_pass_assignment_bam` -> `bam_file_for_pass1`) and the full BAM's reads
-(`LRAA:6502`, `StreamingQuant.stream_assign` -> `bam_file_for_quant`) are each mapped onto that
-shared structure from their own alignments. Sharing it is the point: every cluster is scored
-against an identical isoform set, and theta estimation and read assignment cannot disagree about
-structure because they read the same one.
+**Each consumer resolves independently against the graph.** The sg BAM supplies the node and
+edge set; it does not supply anyone's multipaths. The input GTF's isoforms and the reads being
+assigned are each mapped onto that structure from their own alignments.
 
 **What that leaves exposed, and it is not arithmetic.** The graph defines the candidate isoform set
 EM apportions reads across, and three thresholds on those weighted counters are ABSOLUTE counts

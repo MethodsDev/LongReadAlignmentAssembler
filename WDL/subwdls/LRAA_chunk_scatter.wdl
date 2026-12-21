@@ -20,41 +20,11 @@ workflow LRAA_chunk_scatter {
         File referenceGenome
         File inputBAM
         File? inputBAMindex
-        # Caller-supplied splice-graph evidence, already depth-normalized by the
-        # caller. make_chunks partitions it per chunk EXACTLY as it partitions
-        # inputBAM -- same region bounds, same mini contig, same offset, same
-        # overhang rule -- so each leaf sees a splice-graph slice and a read slice
-        # in one coordinate system. The slices land in the chunk directories and
-        # ride to the leaves inside the per-chunk tars below.
-        File? bam_for_sg
-        File? bam_for_sg_index
-        # Caller-supplied PASS-1 THETA evidence: a THIRD bam beside inputBAM and
-        # bam_for_sg, already depth-normalized by the caller, holding THIS caller's
-        # own reads rather than the shared graph's. make_chunks partitions it per
-        # chunk on exactly the geometry it partitions the other two on -- same region
-        # bounds, same mini contig, same offset, same overhang rule -- because a
-        # leaf's pass 1 runs on the MINI CONTIG: sliced at any other geometry, pass 1
-        # and pass 2 would disagree about coordinates. The slices land in the chunk
-        # directories and ride to the leaves inside the per-chunk tars below;
-        # process_chunk passes no flag for it, since the leaf re-derives it from its
-        # own chunk.partition.json exactly as it does the sg slice.
-        File? bam_for_priors
-        File? bam_for_priors_index
-        # ONE cut plan shared by SIBLING runs. Geometry only: which contig is cut
-        # where. When supplied, make_chunks SKIPS cut selection and extracts on
-        # this geometry, so every run handed the same plan produces identical
-        # chunk bounds and therefore slices bam_for_sg identically.
-        # num_total_reads and discovery are NEVER read from it -- both come from
-        # THIS run, since the TPM denominator is per-caller.
-        #
-        # This is what makes bam_for_sg safe across callers. Cut POSITIONS are
-        # otherwise per-caller: each run selects on its own --bam, gets its own
-        # bounds, and slices the shared splice-graph evidence at those bounds, so
-        # the runs are no longer comparable and their boundary overhang drops
-        # differ. Selecting on bam_for_sg itself would be worse -- it is
-        # depth-normalized, so a position that looks unspanned there can be
-        # spanned by a raw read, which extraction then silently DROPS. ChunkedRun
-        # refuses --bam_for_sg unless one of the shared-geometry inputs is given.
+        # A cut plan from another run (its chunkPlan output). Geometry only: which
+        # contig is cut where. When supplied, make_chunks SKIPS cut selection and
+        # extracts on this geometry, so the two runs produce identical chunk bounds
+        # and can be compared chunk for chunk. num_total_reads and discovery are
+        # NEVER read from it -- both come from THIS run.
         File? chunk_plan
         File? annot_gtf
         Boolean quant_only = false
@@ -276,10 +246,6 @@ workflow LRAA_chunk_scatter {
             min_mapping_quality_for_final_quant = min_mapping_quality_for_final_quant,
             approx_MB_per_cut = approx_MB_per_cut,
             approx_MB_per_cut_wiggle_window = approx_MB_per_cut_wiggle_window,
-            bam_for_sg = bam_for_sg,
-            bam_for_sg_index = bam_for_sg_index,
-            bam_for_priors = bam_for_priors,
-            bam_for_priors_index = bam_for_priors_index,
             chunk_plan = chunk_plan,
             cell_list = cell_list,
             cell_barcode_tag = cell_barcode_tag,
@@ -362,10 +328,6 @@ task make_chunks {
         File referenceGenome
         File inputBAM
         File? inputBAMindex
-        File? bam_for_sg
-        File? bam_for_sg_index
-        File? bam_for_priors
-        File? bam_for_priors_index
         File? chunk_plan
         File? annot_gtf
         Boolean discovery
@@ -387,10 +349,8 @@ task make_chunks {
     }
 
     # 3x because the chunk directories hold a partition of the BAM plus its
-    # indices alongside the localized input. The splice-graph and pass-1 priors
-    # bams are partitioned the same way, so each counts on both sides of the
-    # multiplier.
-    Float inputsGB = size(inputBAM, "GB") + size(referenceGenome, "GB") + (if defined(annot_gtf) then size(annot_gtf, "GB") else 0.0) + (if defined(bam_for_sg) then size(bam_for_sg, "GB") else 0.0) + (if defined(bam_for_priors) then size(bam_for_priors, "GB") else 0.0)
+    # indices alongside the localized input.
+    Float inputsGB = size(inputBAM, "GB") + size(referenceGenome, "GB") + (if defined(annot_gtf) then size(annot_gtf, "GB") else 0.0)
     Float diskRawGB = 3.0 * inputsGB + 50.0
     Int diskGB = if diskRawGB > 200.0 then ceil(diskRawGB) else 200
     String numTotalReadsStr = if defined(num_total_reads) then "~{select_first([num_total_reads])}" else ""
@@ -440,19 +400,8 @@ task make_chunks {
     fi
     ln -s ~{referenceGenome} inputs/genome.fa
     samtools faidx inputs/genome.fa
-    ~{if defined(bam_for_sg) then "ln -s " + select_first([bam_for_sg]) + " inputs/sg.bam" else ""}
-    ~{if defined(bam_for_sg_index) then "ln -s " + select_first([bam_for_sg_index]) + " inputs/sg.bam.bai" else ""}
-    if [[ -e inputs/sg.bam && ! -e inputs/sg.bam.bai && ! -e inputs/sg.bam.csi ]]; then
-        samtools index -@ ~{makeChunksCpu} inputs/sg.bam
-    fi
-    ~{if defined(bam_for_priors) then "ln -s " + select_first([bam_for_priors]) + " inputs/priors.bam" else ""}
-    ~{if defined(bam_for_priors_index) then "ln -s " + select_first([bam_for_priors_index]) + " inputs/priors.bam.bai" else ""}
-    if [[ -e inputs/priors.bam && ! -e inputs/priors.bam.bai && ! -e inputs/priors.bam.csi ]]; then
-        samtools index -@ ~{makeChunksCpu} inputs/priors.bam
-    fi
     # Localized OUTSIDE work/: --stop_after_make_chunks writes this run's OWN
-    # leaf plan at work/chunk_plan.json, which would clobber the shared plan
-    # every sibling run reads.
+    # leaf plan at work/chunk_plan.json, which would clobber the supplied plan.
     ~{if defined(chunk_plan) then "ln -s " + select_first([chunk_plan]) + " inputs/shared_cut_plan.json" else ""}
 
     # Same -F 0x904 policy as LRAA's own count_reads_from_bam, so a scattered
@@ -469,8 +418,6 @@ task make_chunks {
 
     /usr/local/src/LRAA/pylib/ChunkedRun.py \
         --bam inputs/input.bam \
-        ~{if defined(bam_for_sg) then "--bam_for_sg inputs/sg.bam" else ""} \
-        ~{if defined(bam_for_priors) then "--bam_for_priors inputs/priors.bam" else ""} \
         ~{if defined(chunk_plan) then "--chunk_plan inputs/shared_cut_plan.json" else ""} \
         --genome_fa inputs/genome.fa \
         ~{if defined(annot_gtf) then "--gtf " + annot_gtf else ""} \
@@ -510,22 +457,6 @@ for entry in plan["chunks"]:
                "chunk.partition.json"]
     if entry["has_gtf"]:
         members.append("chunk.gtf")
-    # The chunk's own manifest is the single source of truth for whether a
-    # splice-graph slice exists as a LOCAL file: files.sg_bam is absent when no
-    # --bam_for_sg was given, and under source-bam reuse it names the SOURCE bam
-    # instead of a slice. --no_reuse_source_bam above means reuse cannot fire in
-    # this shape, but keying on the manifest rather than on that flag keeps this
-    # from being a second place that can disagree with the extractor.
-    manifest = json.load(open(os.path.join(cdir, "chunk.partition.json")))
-    if manifest["files"].get("sg_bam") and not manifest.get("sg_bam_reused_from_source"):
-        members += ["chunk.sg.bam", "chunk.sg.bam.bai"]
-    # The third bam, gated the same way and for the same reasons: the chunk's own
-    # manifest is the only thing that knows whether a priors slice exists as a
-    # LOCAL file.
-    if manifest["files"].get("priors_bam") and not manifest.get(
-        "priors_bam_reused_from_source"
-    ):
-        members += ["chunk.priors.bam", "chunk.priors.bam.bai"]
     for m in members:
         p = os.path.join(cdir, m)
         if not os.path.exists(p):

@@ -71,7 +71,7 @@ def _make_fasta(path, contigs):
     return path
 
 
-def _run(tmp, bam, fasta, workers, out_root, bam_for_sg=None):
+def _run(tmp, bam, fasta, workers, out_root):
     out_root.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
@@ -82,15 +82,9 @@ def _run(tmp, bam, fasta, workers, out_root, bam_for_sg=None):
         "--samtools-threads", "1",
         "--num-workers", str(workers),
         "--bam-out-dir", str(out_root / "bams"),
-        # named explicitly: the default is a RELATIVE "split_bams_for_sg", so
-        # leaving it out writes into the caller's cwd -- the repo root under
-        # pytest, and a read-only image directory under `docker run --user`
-        "--bam-for-sg-out-dir", str(out_root / "sg_bams"),
         "--fasta-out-dir", str(out_root / "fa"),
         "--gtf-out-dir", str(out_root / "gtf"),
     ]
-    if bam_for_sg is not None:
-        cmd += ["--bam-for-sg", str(bam_for_sg), "--bam-for-sg-out-dir", str(out_root / "sg")]
     res = subprocess.run(cmd, capture_output=True, text=True)
     assert res.returncode == 0, res.stderr[-3000:]
     return res
@@ -111,9 +105,8 @@ def _counts(bam_dir):
 def inputs(tmp_path_factory):
     d = tmp_path_factory.mktemp("partition_inputs")
     bam = _make_bam(d / "reads.bam", CONTIGS)
-    sg = _make_bam(d / "sg.bam", CONTIGS)
     fasta = _make_fasta(d / "ref.fa", CONTIGS)
-    return d, bam, sg, fasta
+    return d, bam, fasta
 
 
 @pytest.mark.parametrize("workers", [2, 3, 5])
@@ -125,7 +118,7 @@ def test_the_output_does_not_depend_on_the_worker_count(inputs, workers, tmp_pat
     min()/floor mistake would either strand a contig or oversubscribe.
     """
 
-    _d, bam, _sg, fasta = inputs
+    _d, bam, fasta = inputs
     _run(tmp_path, bam, fasta, 1, tmp_path / "serial")
     _run(tmp_path, bam, fasta, workers, tmp_path / "fanned")
 
@@ -137,26 +130,6 @@ def test_the_output_does_not_depend_on_the_worker_count(inputs, workers, tmp_pat
     assert sum(serial.values()) == sum(c[2] for c in CONTIGS)
 
 
-def test_both_bam_kinds_are_partitioned_under_one_budget(inputs, tmp_path):
-    """bam_for_sg doubles the work, and it must not double the concurrency.
-
-    The budget is shared, so this asserts the OUTPUT of that sharing: every contig of
-    both kinds is present and complete. A per-kind pool would still pass this, which
-    is why the arithmetic itself is asserted separately below -- but a flattening bug
-    that dropped or duplicated a kind's work would fail here.
-    """
-
-    _d, bam, sg, fasta = inputs
-    _run(tmp_path, bam, fasta, 3, tmp_path / "both", bam_for_sg=sg)
-
-    primary = _counts(tmp_path / "both" / "bams")
-    graph = _counts(tmp_path / "both" / "sg")
-    expected = {"{}.bam".format(c[0]): c[2] for c in CONTIGS}
-
-    assert primary == expected
-    assert graph == expected
-
-
 def test_emitted_bams_are_readable_and_carry_their_contig(inputs, tmp_path):
     """Index validity and header correctness, not just record counts.
 
@@ -165,7 +138,7 @@ def test_emitted_bams_are_readable_and_carry_their_contig(inputs, tmp_path):
     fetch() on a freshly built index is what exercises both.
     """
 
-    _d, bam, _sg, fasta = inputs
+    _d, bam, fasta = inputs
     _run(tmp_path, bam, fasta, 3, tmp_path / "idx")
 
     for name, _length, reads in CONTIGS:
@@ -205,10 +178,7 @@ def test_the_single_cell_workflow_widens_its_one_partition():
 
     A knob on LRAA.wdl alone ships nothing: the reported case is a single-cell run.
     LRAA-singlecell.wdl (the deprecated wrapper) calls LRAA_wf once, for the one
-    full-library run, and forwards initial_partition_workers to it. The per-cluster
-    quant workflow (LRAA_quant_by_cluster.wdl) keeps its own knob, default 1: its runs
-    are 14 to 32 per library, and locally miniwdl puts all of them on ONE host where a
-    multiplied reservation cannot be placed until the box drains.
+    full-library run, and forwards initial_partition_workers to it.
 
     Asserted on the wiring rather than on a run, because reaching this in a real
     invocation costs a whole-library partition -- but the failure mode is silent
@@ -226,10 +196,6 @@ def test_the_single_cell_workflow_widens_its_one_partition():
     # LRAA.wdl accepts it and hands it to the partition subworkflow
     assert "Int partition_workers = 1" in top
     assert "partition_workers = partition_workers" in top
-
-    text = (REPO / "WDL" / "LRAA_quant_by_cluster.wdl").read_text()
-    assert "Int cluster_partition_workers = 1" in text
-    assert "partition_workers = cluster_partition_workers" in text
 
 def test_the_pool_is_held_inside_the_reservation(inputs, tmp_path):
     """A cpu declaration is a promise to the scheduler; the pool must fit inside it.
@@ -249,7 +215,7 @@ def test_the_pool_is_held_inside_the_reservation(inputs, tmp_path):
     import subprocess as sp
 
     reserved, requested = 7, 8
-    _d, bam, _sg, fasta = inputs
+    _d, bam, fasta = inputs
     out = tmp_path / "reserved{}".format(reserved)
     out.mkdir()
     res = sp.run(
@@ -262,7 +228,6 @@ def test_the_pool_is_held_inside_the_reservation(inputs, tmp_path):
             "--num-workers", str(requested),
             "--reserved-cpu", str(reserved),
             "--bam-out-dir", str(out / "bams"),
-            "--bam-for-sg-out-dir", str(out / "sg_bams"),
             "--fasta-out-dir", str(out / "fa"),
             "--gtf-out-dir", str(out / "gtf"),
         ],
@@ -297,7 +262,7 @@ def test_a_reservation_below_the_floor_is_refused(inputs, tmp_path, reserved):
 
     import subprocess as sp
 
-    _d, bam, _sg, fasta = inputs
+    _d, bam, fasta = inputs
     out = tmp_path / "floor{}".format(reserved)
     out.mkdir()
     res = sp.run(
@@ -310,7 +275,6 @@ def test_a_reservation_below_the_floor_is_refused(inputs, tmp_path, reserved):
             "--num-workers", "4",
             "--reserved-cpu", str(reserved),
             "--bam-out-dir", str(out / "bams"),
-            "--bam-for-sg-out-dir", str(out / "sg_bams"),
             "--fasta-out-dir", str(out / "fa"),
             "--gtf-out-dir", str(out / "gtf"),
         ],
@@ -382,7 +346,7 @@ def test_the_pool_is_capped_by_a_real_container_grant(inputs, tmp_path):
     import shutil
     import subprocess as sp
 
-    _d, bam, _sg, fasta = inputs
+    _d, bam, fasta = inputs
     out = tmp_path / "granted"
     out.mkdir()
     res = sp.run(
@@ -402,7 +366,6 @@ def test_the_pool_is_capped_by_a_real_container_grant(inputs, tmp_path):
             "--num-workers", "8",
             "--reserved-cpu", "42",   # the caller asked for plenty; the grant is 8
             "--bam-out-dir", "/w/bams",
-            "--bam-for-sg-out-dir", "/w/sg_bams",
             "--fasta-out-dir", "/w/fa",
             "--gtf-out-dir", "/w/gtf",
         ],
@@ -430,7 +393,7 @@ def test_the_planned_units_carry_the_thread_count_they_were_given(inputs):
     sys.path.insert(0, str(REPO / "util"))
     from partition_data_by_chromosome import _plan_bam_partition
 
-    _d, bam, _sg, _fasta = inputs
+    _d, bam, _fasta = inputs
     work = _plan_bam_partition(
         str(bam), [c[0] for c in CONTIGS], str(_d / "planned"), "BAM", 3
     )
@@ -457,7 +420,7 @@ def test_a_grant_below_the_floor_lowers_the_threads_that_actually_run(inputs, tm
     import shutil
     import subprocess as sp
 
-    _d, bam, _sg, fasta = inputs
+    _d, bam, fasta = inputs
     out = tmp_path / "tight"
     out.mkdir()
     res = sp.run(
@@ -474,7 +437,6 @@ def test_a_grant_below_the_floor_lowers_the_threads_that_actually_run(inputs, tm
             "--samtools-threads", "4",
             "--num-workers", "8",
             "--bam-out-dir", "/w/bams",
-            "--bam-for-sg-out-dir", "/w/sg_bams",
             "--fasta-out-dir", "/w/fa",
             "--gtf-out-dir", "/w/gtf",
         ],

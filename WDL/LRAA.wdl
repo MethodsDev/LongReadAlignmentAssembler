@@ -13,50 +13,11 @@ workflow LRAA_wf {
                  
         File referenceGenome 
         File inputBAM
-        # INTERNAL PLUMBING, not a user knob. Splice-graph evidence supplied by the
-        # CALLING workflow: the single-cell final quant normalizes every cluster bam,
-        # merges them, normalizes the merge once more, and hands that ONE bam to all
-        # per-cluster quant jobs (LRAA_quant_by_cluster.wdl), so every cluster is
-        # quantified against the same splice graph while counting only its own reads.
-        # Supplying it IS the statement "already normalized, do not normalize again":
-        # no_norm is derived from it below rather than offered separately, since
-        # no_norm alone means "build the splice graph from uncapped depth", which is
-        # not a thing to offer. Prefixed `internal_` so a workspace still binding the
-        # old top-level `bam_for_sg` / `no_norm` fails on an unknown input rather than
-        # quietly changing what the splice graph is built from.
-        File? internal_bam_for_sg
-        File? internal_bam_for_sg_index
-        # INTERNAL PLUMBING, the same shape and the same reason as
-        # internal_bam_for_sg above, and a DIFFERENT ROLE. Three bams, three roles,
-        # per run:
-        #
-        #   inputBAM                 the full library. Pass 2 assigns THESE reads.
-        #   internal_bam_for_sg      the splice graph. Shared across sibling runs and
-        #                            never reconstructed here.
-        #   internal_bam_for_priors  pass-1 theta. THIS run's own normalized reads.
-        #
-        # Unset, pass 1 falls back to the splice-graph bam whenever stream_reads is on
-        # (LRAA:_first_pass_assignment_bam), which is the default -- and in the
-        # cluster-guided shape that bam is ONE file shared by every cluster, so theta
-        # comes from POOLED evidence and each cluster's ambiguous reads are apportioned
-        # by every OTHER cluster's expression. It looks like it worked, because each
-        # cluster still reports its own totals: observed 32 clusters all reporting
-        # reads_total 94,908 while assigning 24,083 / 27,616 / 17,414 / ...
-        #
-        # Prefixed `internal_` for the reason internal_bam_for_sg is: which reads
-        # estimate theta is a role the CALLING workflow fills from files it produced,
-        # not a knob a workspace binds. Wanted in ALL THREE scattering modes -- `off`
-        # is a single whole-genome invocation, and it still runs a pass 1.
-        File? internal_bam_for_priors
-        File? internal_bam_for_priors_index
-        # INTERNAL PLUMBING, same shape and same reason as internal_bam_for_sg above:
-        # ONE chunk plan, produced once by the calling workflow from the WHOLE
-        # pre-partition bam and handed to every sibling run, so all of them cut at
-        # identical positions. Without it each per-cluster run selects cuts on its own
-        # bam, so the shared internal_bam_for_sg gets sliced at a different geometry per
-        # cluster and the clusters stop being comparable -- exactly what supplying one
-        # splice-graph bam was for. GEOMETRY ONLY: num_total_reads and discovery come
-        # from each consuming run, never from the plan.
+        # INTERNAL PLUMBING, not a user knob: a cut plan (written by an earlier run as
+        # its chunkPlan output, or by `ChunkedRun.py --emit_cut_plan`) that forces this
+        # run onto the same chunk geometry, so the two runs can be compared chunk for
+        # chunk. GEOMETRY ONLY: num_total_reads and discovery come from this run,
+        # never from the plan.
         #
         # Consumed by by_chunk AND by by_chromosome. by_chromosome is NOT an unchunked
         # path: subwdls/LRAA_runner.wdl passes --chunk unconditionally, so each
@@ -64,11 +25,11 @@ workflow LRAA_wf {
         # those cut positions from that shard's own bam. The plan is genome-wide and
         # per-contig, so a shard restricted with --contig just uses its contig's entry.
         # Do not "simplify" this back to by_chunk-only: doing so silently restores
-        # per-cluster chunk boundaries in the mode the single-cell pipeline defaults to.
+        # per-shard chunk boundaries in the mode the single-cell pipeline defaults to.
         #
         # off is the one mode that does not take a plan -- it is a single whole-genome
-        # invocation, so there is no sibling run for its geometry to have to match --
-        # and supplying one there is refused in validate_scattering rather than dropped.
+        # invocation that places no cuts -- and supplying one there is refused in
+        # validate_scattering rather than dropped.
         File? internal_chunk_plan
         File? annot_gtf
         # --polyA_known: trusted cleavage-site BED/GTF that waives the internal-priming
@@ -493,13 +454,6 @@ workflow LRAA_wf {
     # memoryGB and memoryGBPerWorkerScattered override the respective number.
     Int direct_memoryGB = select_first([memoryGB, memoryGB_whole_genome])
 
-    # DERIVED, never asked for. The only caller-supplied splice-graph evidence this
-    # workflow accepts is internal_bam_for_sg, which is already depth-normalized by
-    # the caller (LRAA_quant_by_cluster.wdl normalizes, merges, normalizes again), so
-    # normalizing it a second time would cap already-capped depth. The two were only
-    # ever meaningful as a pair.
-    Boolean no_norm = defined(internal_bam_for_sg)
-
     # region forces `off`: a region restriction and a genome-wide partition are two
     # ways of saying the same thing, and only the unscattered path passes --region
     # through to LRAA. Validated in validate_scattering rather than silently
@@ -587,10 +541,6 @@ workflow LRAA_wf {
                 referenceGenome = referenceGenome,
                 inputBAM = inputBAM,
                 annot_gtf = annot_gtf,
-                bam_for_sg = internal_bam_for_sg,
-                bam_for_sg_index = internal_bam_for_sg_index,
-                bam_for_priors = internal_bam_for_priors,
-                bam_for_priors_index = internal_bam_for_priors_index,
                 chunk_plan = internal_chunk_plan,
                 main_chromosomes = main_chromosomes,
                 oversimplify = oversimplify,
@@ -667,7 +617,6 @@ workflow LRAA_wf {
         call PartByChr.partition_by_chromosome as splitByChr {
             input:
                 inputBAM = inputBAM,
-                bam_for_sg = internal_bam_for_sg,
                 genome_fasta = referenceGenome,
                 annot_gtf = annot_gtf,
                 chromosomes_want_partitioned = chromosomes_to_partition,
@@ -745,21 +694,8 @@ workflow LRAA_wf {
                     sample_id = sample_id,
                     shardno = contig_index,
                     inputBAM = splitByChr.chromosomeBAMs[contig_index],
-                    bam_for_sg = if defined(internal_bam_for_sg) then select_first([splitByChr.chromosomeBAMsForSG])[contig_index] else internal_bam_for_sg,
-                    # NOT partitioned per contig, unlike bam_for_sg above:
-                    # subwdls/Partition_data_by_chromosome.wdl slices --bam and the sg
-                    # bam, and this shard is a full LRAA invocation restricted with
-                    # --contig, so it reads only this contig's reads out of the
-                    # whole-genome priors bam and its own chunking slices the rest. The
-                    # cost is localizing one per-cluster NORMALIZED bam per shard --
-                    # small next to the library, and paying it here keeps the partition
-                    # subworkflow's surface unchanged.
-                    bam_for_priors = internal_bam_for_priors,
-                    # Same shared geometry the by_chunk branch gets. This shard chunks
-                    # its contig internally, so without the plan it would select cuts
-                    # from THIS cluster's reads and slice bam_for_sg above at its own
-                    # boundaries -- per-cluster geometry, which is the defect the plan
-                    # removes.
+                    # This shard chunks its contig internally, so a supplied plan gives
+                    # it the same geometry the by_chunk branch gets.
                     chunk_plan = internal_chunk_plan,
                     genome_fasta = splitByChr.chromosomeFASTAs[contig_index],
                     # Only when an annotation was actually supplied. splitByChr
@@ -785,7 +721,6 @@ workflow LRAA_wf {
                     min_per_id = min_per_id,
                     quant_only = quant_only,
                     HiFi = HiFi,
-                    no_norm = no_norm,
                     no_EM = no_EM,
                     no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                     config_update_json = effective_config_update_json,
@@ -898,8 +833,6 @@ workflow LRAA_wf {
             input:
                 sample_id = sample_id,
                 inputBAM = inputBAM,
-                bam_for_sg = internal_bam_for_sg,
-                bam_for_priors = internal_bam_for_priors,
                 genome_fasta = referenceGenome,
                 annot_gtf = annot_gtf,
                 region = region,
@@ -909,7 +842,6 @@ workflow LRAA_wf {
                 min_per_id = min_per_id,
                 quant_only = quant_only,
                 HiFi = HiFi,
-                no_norm = no_norm,
                 no_EM = no_EM,
                 no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                 config_update_json = effective_config_update_json,
@@ -955,9 +887,8 @@ workflow LRAA_wf {
     #
     # NOT SET UP WHEN internal_chunk_plan WAS SUPPLIED, and this is a cost decision
     # as much as a semantic one. A supplied plan REPLACES selection in every shard,
-    # so gathering afterwards returns a copy of the file the caller already holds --
-    # and a caller that runs this workflow once per cluster (LRAA_quant_by_cluster.wdl)
-    # would get one copy per call. The value here is the case where NO plan
+    # so gathering afterwards returns a copy of the file the caller already holds.
+    # The value here is the case where NO plan
     # was supplied and the run picked its own cuts, which until now could not be
     # handed to anything.
     #
@@ -1276,8 +1207,7 @@ workflow LRAA_wf {
     File? mergedReadAssignmentSummary = if (scatter_by_chunk) then chunk_scatter.mergedReadAssignmentSummary else if (run_without_splitting) then LRAA_direct.LRAA_read_assignment_summary else mergeReadAssignmentSummaries.mergedSummaryFile
     # The depth-normalized BAM(s) the splice graph -- and therefore isoform identification --
     # was built from. Quantification does not use these; it runs against the unnormalized quant
-    # BAM. Empty when internal_bam_for_sg was supplied, since that is already normalized
-    # and no second normalization runs. Scattered runs normalize each chromosome shard separately,
+    # BAM. Scattered runs normalize each chromosome shard separately,
     # so this is one BAM per shard rather than one whole-genome BAM. EMPTY in by_chunk: the
     # normalization there is per UNIT inside a chunk, and surfacing those is a separate change.
     Array[File] normalizedSpliceGraphBams = if (run_without_splitting) then select_all([LRAA_direct.LRAA_normalized_splice_graph_bam]) else select_all(select_first([LRAA_scatter.LRAA_normalized_splice_graph_bam, []]))

@@ -6,26 +6,12 @@ task LRAA_runner_task {
         String sample_id
         File genome_fasta
         File inputBAM
-        File? bam_for_sg
-        # The reads PASS 1 estimates theta from, and nothing else. Distinct from
-        # bam_for_sg on purpose: in the cluster-guided shape bam_for_sg is ONE
-        # splice graph shared by every cluster, so a theta estimated over it
-        # apportions each cluster's ambiguous reads by every OTHER cluster's
-        # expression -- and it looks like it worked, because each cluster still
-        # reports its own read totals (observed: 32 clusters all reporting
-        # reads_total 94,908 while assigning 24,083 / 27,616 / 17,414 / ...).
-        # This is THIS caller's own normalized reads; LRAA refuses the two
-        # resolving to the same file rather than silently pooling (LRAA:2380-2396).
-        File? bam_for_priors
-        # ONE shared cut plan, geometry only. Needed here for the same reason
-        # bam_for_sg is: this task passes --chunk unless no_chunk is set (see the
-        # LRAA invocation below), so a per-chromosome shard is NOT an unchunked run:
-        # it chunks its contig internally and, without
-        # a plan, selects those cut positions from ITS OWN bam. In the single-cell
-        # final quant that means every cluster gets different chunk boundaries and
-        # slices the shared bam_for_sg differently, so the clusters stop being
-        # comparable. The plan is genome-wide and per-contig, so a shard restricted to
-        # one contig with --contig simply uses that contig's entry; no per-contig
+        # A cut plan from another run, geometry only. Needed here because this task
+        # passes --chunk unless no_chunk is set (see the LRAA invocation below), so a
+        # per-chromosome shard is NOT an unchunked run: it chunks its contig
+        # internally and, without a plan, selects those cut positions from ITS OWN
+        # bam. The plan is genome-wide and per-contig, so a shard restricted to one
+        # contig with --contig simply uses that contig's entry; no per-contig
         # splitting is required.
         File? chunk_plan
 
@@ -46,7 +32,6 @@ task LRAA_runner_task {
         File? cell_list
         Float? min_per_id
         Boolean no_EM 
-        Boolean no_norm 
         # Export the depth-normalized splice-graph BAM as a task output. Bulk runs keep it;
         # single-cell callers turn it off so they do not pay to delocalize a BAM they never surface.
         Boolean retain_normalized_splice_graph_bam = true
@@ -197,7 +182,6 @@ task LRAA_runner_task {
     Int computed_memoryGB = if mem_raw > 16.0 then ceil(mem_raw) else 16
     Int effective_memoryGB = select_first([memoryGB, computed_memoryGB])
 
-    String no_norm_flag = if (no_norm) then "--no_norm" else ""
     String no_EM_flag = if (no_EM) then "--no_EM" else ""
 
 
@@ -374,15 +358,12 @@ MERGE_CONFIG_PY
         (        
         LRAA --genome ~{genome_fasta} \
                                  --bam ~{inputBAM} \
-                                 ~{if defined(bam_for_sg) then "--bam_for_sg " + bam_for_sg else ""} \
-                                 ~{if defined(bam_for_priors) then "--bam_for_priors " + bam_for_priors else ""} \
                                  --output_prefix ~{output_prefix_use}.~{output_suffix} \
                                  ~{if defined(contig) then "--contig " + contig else ""} \
                                  ~{if defined(region) then "--region " + region else ""} \
                                  ~{if defined(oversimplify) then "--oversimplify " + oversimplify else ""} \
                                  ~{if defined(polyA_known) then "--polyA_known " + polyA_known else ""} \
                                  ~{if defined(min_per_id) then "--min_per_id " + min_per_id else ""} \
-                                 ~{no_norm_flag} \
                                  ~{no_EM_flag} \
                                  --cpu_budget ~{cpu} \
                                  ~{true='' false='--no_rescue_unassigned_reads_via_transcriptome_alignment' rescue_unassigned_reads_via_transcriptome_alignment} \
@@ -561,12 +542,8 @@ workflow LRAA_runner {
         String sample_id
         File genome_fasta
         File inputBAM
-        File? bam_for_sg
-        # See the task's input above: pass-1 theta comes from THIS caller's own
-        # normalized reads, not from the shared splice-graph bam.
-        File? bam_for_priors
         # See the task's input above: a shard chunks internally, so it needs the
-        # shared cut geometry or it picks its own.
+        # supplied cut geometry or it picks its own.
         File? chunk_plan
 
         File? annot_gtf
@@ -583,7 +560,6 @@ workflow LRAA_runner {
         File? cell_list
         Float? min_per_id
         Boolean no_EM
-        Boolean no_norm
         Boolean retain_normalized_splice_graph_bam = true
         Boolean rescue_unassigned_reads_via_transcriptome_alignment = true
         Int min_mapping_quality = 0
@@ -630,8 +606,6 @@ workflow LRAA_runner {
             sample_id=sample_id,
             genome_fasta=genome_fasta,
             inputBAM=inputBAM,
-            bam_for_sg=bam_for_sg,
-            bam_for_priors=bam_for_priors,
             chunk_plan=chunk_plan,
             annot_gtf=annot_gtf,
             quant_only=quant_only,
@@ -644,7 +618,6 @@ workflow LRAA_runner {
             cell_list=cell_list,
             min_per_id=min_per_id,
             no_EM=no_EM,
-            no_norm=no_norm,
             retain_normalized_splice_graph_bam=retain_normalized_splice_graph_bam,
             rescue_unassigned_reads_via_transcriptome_alignment=rescue_unassigned_reads_via_transcriptome_alignment,
             min_mapping_quality=min_mapping_quality,

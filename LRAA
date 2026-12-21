@@ -182,18 +182,11 @@ def _first_aligned_record(bam_filename, flag_name):
 def _require_thinning_weights(bam_filename, flag_name="--bam_for_sg", role=None):
     """A caller-nominated pre-normalized bam must actually BE normalized.
 
-    TWO INPUTS, one rule. ``--bam_for_sg`` names the splice-graph evidence and
-    ``--bam_for_priors`` the reads the first pass estimates theta from; both are
-    taken as given, neither is ever re-normalized here, and each divides a read's
-    acceptance probability back out through XW. An untagged read weighs 1, so a
-    thinned bam that arrived without weights is read as though its survivors were
-    the entire library. Fatal rather than a warning because nothing downstream can
-    detect it.
-
-    ``flag_name`` is in the MESSAGE because the two inputs fail identically and an
-    operator handed the wrong flag name goes looking at the wrong file: this
-    refusal used to name --bam_for_sg unconditionally, including when it was the
-    priors bam that was untagged.
+    ``--bam_for_sg`` names the splice-graph evidence. It is taken as given, never
+    re-normalized here, and each read's acceptance probability is divided back out
+    through XW. An untagged read weighs 1, so a thinned bam that arrived without
+    weights is read as though its survivors were the entire library. Fatal rather
+    than a warning because nothing downstream can detect it.
 
     An empty bam is accepted: it yields an empty splice graph and an empty
     estimate, so there is no support for a missing weight to understate, and the
@@ -976,21 +969,6 @@ def main():
         type=str,
         default=None,
         help="use this BAM file for splice-graph evidence instead of constructing/merging one (optional)",
-    )
-    primary.add_argument(
-        "--bam_for_priors",
-        type=str,
-        default=None,
-        help="OPTIONAL pre-normalized BAM used ONLY to estimate the first-pass "
-        "theta the final read assignment is apportioned by. For per-cluster "
-        "quantification (WDL/LRAA_quant_by_cluster.wdl): --bam_for_sg is ONE splice graph shared by every "
-        "cluster, so pass 1 taken over it estimates abundances from POOLED "
-        "evidence and couples every cluster's ambiguous-read apportionment to "
-        "every other cluster's expression. This names the cluster's OWN "
-        "normalized reads, so the priors are cluster-local while the graph stays "
-        "shared. Must carry XW (it is normalized by definition); refused when it "
-        "resolves to --bam_for_sg, which is the pooled configuration it exists "
-        "to eliminate",
     )
     primary.add_argument(
         "--genome", type=str, required=True, help="reference genome FASTA"
@@ -1897,9 +1875,7 @@ def main():
         default=None,
         help="--chunk: apply the cut geometry in a plan written by "
         "'ChunkedRun.py --emit_cut_plan' instead of selecting cuts from this "
-        "run's own bam. That is what makes --bam_for_sg safe across callers: cut "
-        "placement READS a bam, so per-caller selection slices the shared "
-        "splice-graph evidence at different boundaries in every caller. Geometry "
+        "run's own bam, so two runs can be compared chunk for chunk. Geometry "
         "only -- the TPM denominator and the run mode come from this run. "
         "ChunkedRun refuses a plan whose cut-deciding parameters disagree with "
         "this run's (ChunkedRun.cut_geometry_params), one that omits a contig "
@@ -2655,8 +2631,6 @@ def main():
         Path(normalization_cache_dir).mkdir(parents=True, exist_ok=True)
     # allow user to explicitly provide a BAM to use for splice-graph evidence
     bam_for_sg_cli = getattr(args, "bam_for_sg", None)
-    # and, separately, one to estimate the first-pass theta from
-    bam_for_priors_cli = getattr(args, "bam_for_priors", None)
 
     if not os.path.exists(bam_filename + ".bai"):
         logger.info(
@@ -2664,16 +2638,12 @@ def main():
         )
         subprocess.check_call("samtools index " + bam_filename, shell=True)
 
-    # The three bams have distinct ROLES, and each is checked against its own.
+    # The two bams have distinct ROLES, and each is checked against its own.
     #
     #   --bam            the full library. Reported counts are scaled by it, so it must
     #                    not already be thinned.
     #   --bam_for_sg     the splice-graph evidence, taken as given. It is the input that
     #                    exists for thinned data, so it must already BE thinned.
-    #   --bam_for_priors the reads pass 1 estimates theta from, taken as given and
-    #                    likewise already thinned -- it is a normalized bam by
-    #                    definition, and an unweighted one means a raw bam was passed
-    #                    and the estimator would silently weigh every read 1.
     #
     # Stated as invariants on the inputs rather than inferred from flags, which is what
     # lets weighting simply always apply: a weight is present exactly where thinning
@@ -2681,7 +2651,6 @@ def main():
     _require_no_thinning_weights(bam_filename)
     bam_file_for_quant = bam_filename
     bam_file_for_sg = None
-    bam_file_for_priors = None
 
     if bam_for_sg_cli:
         if not os.path.exists(bam_for_sg_cli):
@@ -2721,76 +2690,6 @@ def main():
             )
         else:
             bam_file_for_sg = bam_filename
-
-    if bam_for_priors_cli:
-        if not os.path.exists(bam_for_priors_cli):
-            sys.exit(f"Error: --bam_for_priors file not found: {bam_for_priors_cli}")
-        if not os.path.exists(bam_for_priors_cli + ".bai"):
-            logger.info(
-                "-missing index for bam {}, will try to make it...".format(
-                    bam_for_priors_cli
-                )
-            )
-            subprocess.check_call("samtools index " + bam_for_priors_cli, shell=True)
-
-        # Same rule as --bam_for_sg and for the same reason: this bam is taken as
-        # given, never re-normalized, and pass 1 divides each read's acceptance
-        # probability back out through XW. An unweighted one is a raw bam someone
-        # passed by mistake, and theta would then be estimated with every read
-        # weighing 1 -- a silently different prior, not an error.
-        _require_thinning_weights(
-            bam_for_priors_cli,
-            flag_name="--bam_for_priors",
-            role="the reads the first assignment pass estimates theta from",
-        )
-        if bam_file_for_sg is not None and Util_funcs.paths_name_one_file(
-            bam_for_priors_cli, bam_file_for_sg
-        ):
-            sys.exit(
-                "Error, --bam_for_priors {} and --bam_for_sg {} are ONE file.\n"
-                "That is the POOLED configuration this input exists to discourage: the "
-                "sg bam is ONE splice graph shared across cell clusters, so a theta "
-                "estimated over it apportions every cluster's ambiguous reads by every "
-                "other cluster's expression -- and it would look like it worked, since "
-                "each cluster still reports its own read totals.\n"
-                "Compared by device and inode: a second path, a symlink or a HARD LINK "
-                "is caught. A byte-identical COPY is not, and cannot be without hashing "
-                "gigabytes, so passing this does not rule that shape out.\n"
-                "Pass this cluster's OWN normalized reads here (the per-cluster "
-                "normalized bam), or drop the flag: pass 1 then reads the sg "
-                "bam.".format(bam_for_priors_cli, bam_file_for_sg)
-            )
-        # MEASURED, and the reason this is a refusal rather than a warning: with
-        # --no_stream_reads there is no second pass, so the priors bam is not the
-        # bam theta is estimated FROM, it is the only bam quantified. On the chr19
-        # cluster-00 fixture (27,142 reads full, 13,320 thinned) the same command
-        # with and without this flag reported sum(uniq_reads) 8,316 against 21,347
-        # -- 39% -- while sum(all_reads) moved only 24,070.7 against 24,177.1,
-        # because all_reads is XW-weighted and weights back up while uniq_reads is
-        # an integer count over thinning survivors. One reported column collapses,
-        # the other looks fine, and the run exits 0.
-        #
-        # The flag's whole contract is "used ONLY to estimate the first-pass theta",
-        # which cannot hold where there is no pass 2 to apply it to.
-        if not args.stream_reads:
-            sys.exit(
-                "Error, --bam_for_priors requires the two-pass streaming mode and "
-                "--no_stream_reads disables it.\n"
-                "With one pass there is no second read assignment for a prior to "
-                "condition, so this thinned bam would BE the quantification rather "
-                "than inform it: uniq_reads is then counted over thinning survivors "
-                "while the denominator stays at library scale, and the tracking file "
-                "enumerates survivors while reporting as though complete.\n"
-                "Drop --no_stream_reads to estimate theta from these reads and "
-                "assign over --bam, or drop --bam_for_priors to quantify this bam "
-                "single-pass."
-            )
-        bam_file_for_priors = bam_for_priors_cli
-        logger.info(
-            "first-pass theta will be estimated from user-supplied pre-normalized "
-            "BAM: %s",
-            bam_file_for_priors,
-        )
 
     if args.num_total_reads is None:
         LRAA_Globals.config["num_total_reads"] = count_reads_from_bam(bam_filename)
@@ -2946,9 +2845,6 @@ def main():
                     genome_fasta_filename=genome_fasta_filename,
                     bam_file_for_sg=bam_file_for_sg,
                     bam_file_for_quant=bam_file_for_quant,
-                    # None unless --bam_for_priors was given, in which case it is
-                    # the ONLY thing pass 1 reads; see _first_pass_assignment_bam.
-                    bam_file_for_priors=bam_file_for_priors,
                     restrict_region_lend=restrict_region_lend,
                     restrict_region_rend=restrict_region_rend,
                     input_gtf=input_gtf,
@@ -3826,7 +3722,6 @@ _SHARD_FINGERPRINT_FILE_KEYS = (
     "genome_fasta_filename",
     "bam_file_for_sg",
     "bam_file_for_quant",
-    "bam_file_for_priors",
     "input_gtf",
 )
 
@@ -4163,6 +4058,14 @@ def _run_chunked_mode(args):
             "de novo chunked discovery, present runs ref-guided chunked "
             "discovery."
         )
+    if args.bam_for_sg:
+        # Each chunk builds its splice graph from its own normalized slice; a whole-run
+        # evidence bam has no slice geometry to follow.
+        sys.exit(
+            "Error: --bam_for_sg is not available with the chunked pipeline: every chunk "
+            "normalizes its own reads for the splice graph. Drop --bam_for_sg, or run "
+            "with --no_chunk."
+        )
     # THE TPM DENOMINATOR IS RESOLVED HERE, before any chunking work happens.
     #
     # Strandless chunking has no whole-bam serial phase -- that is the point of it --
@@ -4277,29 +4180,10 @@ def _run_chunked_mode(args):
 
     chunk_args = ChunkedRun.default_args(
         bam=args.bam,
-        # Forwarded rather than dropped. This enumeration is an allowlist, so an
-        # unlisted flag is parsed and silently ignored -- and `--bam_for_sg`
-        # ignored means every chunk manufactures its OWN splice-graph evidence,
-        # which is precisely the guarantee this input exists to keep. ChunkedRun
-        # refuses it without a cut-selection source rather than choosing a
-        # geometry for the caller, so the failure is a message and not a run.
-        bam_for_sg=args.bam_for_sg,
-        # Same allowlist, and the omission this one guards against is the exact
-        # defect this input exists to repair: unlisted, --bam_for_priors is parsed
-        # off this command line and silently dropped, every chunk's pass 1 falls
-        # back to the SHARED sg slice, and each cluster's theta is estimated from
-        # pooled evidence again -- with no message and plausible output. Pinned by
-        # pylib/test_chunk_priors_bam.py.
-        bam_for_priors=args.bam_for_priors,
-        # Same allowlist, same failure mode, and this one is what makes the
-        # previous line usable: without a shared plan ChunkedRun refuses
-        # --bam_for_sg outright, because per-caller cut selection would slice that
-        # shared evidence at per-caller boundaries. Unlisted here, the flag would
-        # be parsed off this command line and dropped, and every caller would go
-        # back to choosing its own geometry -- silently, since a plan that never
-        # arrives cannot mismatch.
+        # A caller-supplied plan forces this run onto another run's cut geometry, so
+        # the two can be compared chunk for chunk.
         chunk_plan=args.chunk_plan,
-        # The producer side of the same pair. It has to travel through this driver
+        # The producer side of the plan. It has to travel through this driver
         # for the reason its help text gives: the geometry a plan records is
         # computed from the RESOLVED min_per_id and min_mapping_quality, and the
         # preset plus --config_update that resolve them live here. Emitting from
@@ -5926,9 +5810,6 @@ def _contig_job_runner(job):
                     # QUANT_ONLY is only reachable with --gtf, so here
                     # input_transcripts really is the user's annotation.
                     reference_transcripts=input_transcripts,
-                    # None unless the caller named one; pass 1 then resolves as
-                    # it always has.
-                    bam_file_for_priors=job.get("bam_file_for_priors"),
                     gene_body_fh=ofh_gene_body,
                 )
             else:
@@ -5956,7 +5837,6 @@ def _contig_job_runner(job):
                     splice_graph_cache_dir=splice_graph_cache_dir,
                     read_assignment_summary_path=read_assignment_summary_tmp,
                     rescue_summary_path=rescue_summary_tmp,
-                    bam_file_for_priors=job.get("bam_file_for_priors"),
                     gene_body_fh=ofh_gene_body,
                 )
 
@@ -5984,7 +5864,6 @@ def _contig_job_runner(job):
                 _first_pass_assignment_bam(
                     job["bam_file_for_sg"],
                     job["bam_file_for_quant"],
-                    job.get("bam_file_for_priors"),
                 ),
                 job["restrict_region_lend"],
                 job["restrict_region_rend"],
@@ -7015,44 +6894,16 @@ def _write_read_assignment_summary(summary_path, contig_acc, contig_strand, stat
         writer.writerow(row)
 
 
-def _first_pass_assignment_bam(
-    bam_file_for_sg, bam_file_for_quant, bam_file_for_priors=None
-):
+def _first_pass_assignment_bam(bam_file_for_sg, bam_file_for_quant):
     """The bam the first read-assignment pass reads.
 
-    THREE ROLES, and since the cluster-guided single-cell shape they are three
-    FILES rather than one:
-
-      splice graph        --bam_for_sg. Under WDL/LRAA_quant_by_cluster.wdl this is
-                          ONE merged normalized bam shared by every cell cluster,
-                          so that all clusters are quantified against the same
-                          graph. Never reconstructed per cluster.
-      pass-1 theta        --bam_for_priors, THIS caller's own normalized reads.
-      pass-2 assignment   --bam, the full cluster bam, which is what the second
-                          streaming pass reads and what the tracking file
-                          enumerates.
-
-    They were one file until the sg bam became shared. Pass 1 then estimated theta
-    over POOLED evidence, so each cluster's ambiguous-read apportionment was a
-    function of every other cluster's expression -- cluster-local quant computed
-    from a pooled prior, reported as though it were local. MEASURED before the
-    priors input existed: all 32 clusters reported an identical reads_total of
-    94,908 while assigning 24,083 / 27,616 / 17,414 / ... of them.
-
-    Precedence is priors first, then today's behaviour verbatim, so a caller passing no
-    priors bam is unaffected: under --stream_reads the pass reads bam_file_for_sg, else
-    the bam being quantified. bam_file_for_sg is the coverage-normalized bam ONLY with
-    normalization on and no --bam_for_sg; with --no_norm and neither, it is the RAW --bam.
-
-    Resolved here rather than at each use because the read-assignment summary's
-    reads_total is a count over THIS bam, and a count taken from one of the other
-    two would report a population the run never assigned. That invariant is what
-    the priors input makes true again: the count is now over the cluster's own
-    normalized reads rather than over the pool.
+    Under --stream_reads, the splice-graph bam (coverage-normalized, or a pre-normalized
+    --bam_for_sg; the raw --bam with --no_norm and neither); otherwise the bam being
+    quantified. Resolved here rather than at each use because the read-assignment
+    summary's reads_total is a count over THIS bam, and the draft quant must estimate
+    on the same bam as the final quant's first pass.
     """
 
-    if bam_file_for_priors:
-        return bam_file_for_priors
     return (
         bam_file_for_sg if LRAA_Globals.config["stream_reads"] else bam_file_for_quant
     )
@@ -7320,10 +7171,6 @@ def run_quant_only(
     read_assignment_summary_path=None,
     rescue_summary_path=None,
     reference_transcripts=None,
-    # Keyword with a None default rather than positional beside bam_file_for_sg:
-    # every caller passes the first thirteen positionally, and pass 1 falls back
-    # to today's resolution when this is absent.
-    bam_file_for_priors=None,
     # Transcripts whose TSS / PolyA flags and read counts the remap below must leave as
     # they are (LRAA.assign_transcripts_paths_in_graph). The final quant after assembly
     # passes the models it is about to report: quantification assigns reads to them, it
@@ -7373,9 +7220,7 @@ def run_quant_only(
                 read_assignment_summary_path,
                 contig_acc,
                 contig_strand,
-                _first_pass_assignment_bam(
-                    bam_file_for_sg, bam_file_for_quant, bam_file_for_priors
-                ),
+                _first_pass_assignment_bam(bam_file_for_sg, bam_file_for_quant),
                 restrict_region_lend,
                 restrict_region_rend,
                 "no input transcripts to quantify",
@@ -7434,9 +7279,7 @@ def run_quant_only(
                 read_assignment_summary_path,
                 contig_acc,
                 contig_strand,
-                _first_pass_assignment_bam(
-                    bam_file_for_sg, bam_file_for_quant, bam_file_for_priors
-                ),
+                _first_pass_assignment_bam(bam_file_for_sg, bam_file_for_quant),
                 restrict_region_lend,
                 restrict_region_rend,
                 "no splice graph created",
@@ -7497,9 +7340,7 @@ def run_quant_only(
                 read_assignment_summary_path,
                 contig_acc,
                 contig_strand,
-                _first_pass_assignment_bam(
-                    bam_file_for_sg, bam_file_for_quant, bam_file_for_priors
-                ),
+                _first_pass_assignment_bam(bam_file_for_sg, bam_file_for_quant),
                 restrict_region_lend,
                 restrict_region_rend,
                 "no input transcripts mapped into the splice graph",
@@ -7558,17 +7399,10 @@ def run_quant_only(
     # materializes every retained read of whichever bam it is given. The second pass
     # below streams bam_file_for_quant and is what makes the tracking file complete.
     #
-    # WHICH normalized bam is the point of --bam_for_priors. With a shared
-    # --bam_for_sg the normalized bam is POOLED across cell clusters, so a theta
-    # estimated from it is not this caller's; with --bam_for_priors it is this
-    # caller's own normalized reads and the graph stays shared.
-    #
     # Resolved through the shared helper because the early returns above count their
-    # reads over this same bam, and a count taken over either of the other two would
-    # report a population this pass never assigned.
-    bam_file_for_pass1 = _first_pass_assignment_bam(
-        bam_file_for_sg, bam_file_for_quant, bam_file_for_priors
-    )
+    # reads over this same bam, and a count taken over the other one would report a
+    # population this pass never assigned.
+    bam_file_for_pass1 = _first_pass_assignment_bam(bam_file_for_sg, bam_file_for_quant)
     mp_counter = lraa_obj._populate_read_multi_paths(
         contig_acc,
         contig_strand,
@@ -7912,9 +7746,6 @@ def run_transcript_assembly(
     splice_graph_cache_dir=None,
     read_assignment_summary_path=None,
     rescue_summary_path=None,
-    # Forwarded to the final quant below, and to the draft quant, which by
-    # construction estimates on the same footing as the final one.
-    bam_file_for_priors=None,
     # Gene-body sidecar handle (config gene_body_counts), final quant only.
     gene_body_fh=None,
 ):
@@ -8113,15 +7944,15 @@ def run_transcript_assembly(
 
     # The draft quantifies whatever the final quant's ESTIMATING pass will quantify, by
     # calling the same resolver run_quant_only uses to pick it,
-    # _first_pass_assignment_bam, rather than restating its expression here -- a second
-    # copy is what let the two diverge the moment a third bam role appeared.
+    # _first_pass_assignment_bam, rather than restating its expression here, so the two
+    # cannot diverge.
     #
     # So the draft and the final estimating pass share their ESTIMATOR CONFIGURATION: the
     # same bam, the same XW treatment, the same EM iteration budget. With streaming that
-    # bam is the caller's --bam_for_priors when it gave one, else the coverage-normalized
-    # one (a pre-normalized --bam_for_sg, or the full --bam when normalization is off --
-    # bam_file_for_sg is whatever the splice graph was built from); without streaming and
-    # without priors the final quant reads the full bam directly and so does this.
+    # bam is the coverage-normalized one (a pre-normalized --bam_for_sg, or the full --bam
+    # when normalization is off -- bam_file_for_sg is whatever the splice graph was built
+    # from); without streaming the final quant reads the full bam directly and so does
+    # this.
     # Letting those diverge would filter on one estimator and report another.
     #
     # NOT the same numbers, and the difference is structural rather than incidental: this
@@ -8142,9 +7973,7 @@ def run_transcript_assembly(
     # of that bam: min_unique_reads_novel_isoform, the FSM counts, and the supporting-cell
     # gate. See TranscriptFiltering.get_isoform_unique_assigned_read_count, which returns
     # both and hands each consumer the one it needs.
-    bam_file_for_draft_quant = _first_pass_assignment_bam(
-        bam_file_for_sg, bam_file_for_quant, bam_file_for_priors
-    )
+    bam_file_for_draft_quant = _first_pass_assignment_bam(bam_file_for_sg, bam_file_for_quant)
     mp_all_counter = lraa_all_obj.build_multipath_graph(
         contig_acc,
         contig_strand,
@@ -8621,7 +8450,6 @@ def run_transcript_assembly(
         # `transcripts` above are the models LRAA just assembled; the genuine annotation
         # is the reference subset, and only it may waive the internal-priming veto.
         reference_transcripts=reference_transcripts_incl_in_graph,
-        bam_file_for_priors=bam_file_for_priors,
         # The final quant rebuilds the splice graph and remaps the models onto it; left
         # alone, that remap would reset their TSS / PolyA flags and counts from the new
         # graph's boundary nodes -- nodes up to 25 bp inside a model's end, whose

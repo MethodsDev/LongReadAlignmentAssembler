@@ -1538,27 +1538,15 @@ def cut_sources(args, strand_bams, inputs_token, split_token):
     THE STRANDLESS SELECTION SOURCE IS AN INPUT, not always ``--bam``. Cut
     placement is read-dependent -- blocked positions and the spanning-read cost
     are both computed from the bam handed here -- so two callers with different
-    reads get different cut coordinates. That is fatal for the shape
-    ``--bam_for_sg`` exists for: WDL/LRAA_quant_by_cluster.wdl hands ONE merged
-    normalized bam to ~29 per-cluster quant jobs whose ``--bam`` differs, and
-    per-cluster geometry would slice that shared evidence at a different set of
-    boundaries in every cluster, leaving each with a different splice graph at
-    every locus near a cut.
+    reads get different cut coordinates.
 
     ``--bam_for_cut_selection`` names the bam the cuts are chosen from, and it
-    MUST be an unthinned SUPERSET of every ``--bam`` the plan is applied to --
-    in practice the pre-partition input the cluster bams were split out of. A cut
-    safe in the superset is safe in every subset, so every caller gets identical
-    geometry AND none of them loses a read.
-
-    The thinned sg bam is NOT a legal source, and that is the trap worth naming:
-    normalization REMOVES reads, so a position spanned by nothing in the sg bam
-    can still be spanned by a raw read in a caller's own bam. Extraction would
-    drop that read, no selector would have named it, and the chunked arm would
-    lose a read the unchunked run counts -- silently, and against the parity the
-    whole chunked design rests on. ``_run_inner`` refuses that composition, and
-    refuses ``--bam_for_sg`` with no explicit source at all rather than picking
-    one of the two wrong answers.
+    MUST be an unthinned SUPERSET of every ``--bam`` the plan is applied to. A
+    cut safe in the superset is safe in every subset, so every caller gets
+    identical geometry AND none of them loses a read. A thinned bam is NOT a
+    legal source: normalization REMOVES reads, so a position spanned by nothing
+    in it can still be spanned by a raw read in a caller's own bam, and
+    extraction would drop that read silently.
 
     Defaulting to ``--bam`` is today's behaviour exactly, which is why an
     existing run's cuts and sentinels are unchanged by any of this.
@@ -1888,8 +1876,6 @@ def chunk_quant_units(
     # wrong number.
     lraa_suffix=LRAA_QUANT_ONLY_SUFFIX,
     has_gtf=True,
-    has_sg_bam=False,
-    has_priors_bam=False,
 ):
     """The LRAA units one extracted chunk feeds, and where each one's files go.
 
@@ -1910,40 +1896,9 @@ def chunk_quant_units(
     ref-guided discovery against nothing, which is a different run.
     ``lraa_suffix`` is what LRAA will append to --output_prefix, which differs by
     mode, so the paths named here are the paths that mode actually writes.
-    ``has_sg_bam`` says the chunk carries caller-supplied splice-graph evidence
-    and ``has_priors_bam`` that it carries caller-supplied theta priors, each
-    sliced to it by the extractor and split by its own stage 3b. Each unit then
-    names the orientation of the slice matching its own reads. ``has_sg_bam``
-    additionally means stage 4 is skipped for the unit -- that evidence arrived
-    pre-normalized, so normalizing again would compose two acceptance rates. The
-    priors slice arrives pre-normalized too but decides nothing about stage 4: a
-    unit with priors and no sg evidence still normalizes its own reads, because
-    it still needs a splice graph and its priors are not one.
     """
 
     if strand:
-        if has_sg_bam or has_priors_bam:
-            raise PipelineError(
-                "chunk {} is a strand-FIRST chunk carrying caller-supplied "
-                "{}, and there is no orientation-pure slice of it: stage 3b, "
-                "which splits those bams, runs only for a strandless chunk. "
-                "Reachable only by a caller bypassing the CLI, which refuses "
-                "--bam_for_sg and --bam_for_priors with --chunk_by_strand. "
-                "Raised rather than returning None, because None here means "
-                "'normalize your own' and 'estimate from the sg slice', and the "
-                "unit would silently be quantified against a graph built from "
-                "its own reads or apportioned by a pooled theta.".format(
-                    chunk_id,
-                    " and ".join(
-                        label
-                        for label, present in (
-                            ("splice-graph evidence", has_sg_bam),
-                            ("theta priors", has_priors_bam),
-                        )
-                        if present
-                    ),
-                )
-            )
         units = [
             (
                 strand,
@@ -1952,8 +1907,6 @@ def chunk_quant_units(
                 "chunk_quant",
                 "{}.bam".format(prefix),
                 "{}.gtf".format(prefix) if has_gtf else None,
-                None,
-                None,
             )
         ]
     else:
@@ -1966,13 +1919,6 @@ def chunk_quant_units(
                 # both written by stage 3b, inside this chunk's own work
                 "{}.strand.{}.bam".format(prefix, s),
                 "{}.strand.{}.gtf".format(prefix, s) if has_gtf else None,
-                # and so are these two, by the same tool at the same
-                # --max_intron_length, so a unit's reads, its evidence and its
-                # priors are the same orientation of the same chunk.
-                "{}.sg.strand.{}.bam".format(prefix, s) if has_sg_bam else None,
-                "{}.priors.strand.{}.bam".format(prefix, s)
-                if has_priors_bam
-                else None,
             )
             for s in ("+", "-")
         ]
@@ -1991,18 +1937,10 @@ def chunk_quant_units(
             "bam": bam,
             "gtf": gtf,
             "norm_bam": os.path.join(cdir, norm_name),
-            # The pre-normalized evidence stage 5 builds its splice graph from,
-            # or None when the run supplied none. Set means stage 4 is SKIPPED
-            # for this unit; see _process_unit.
-            "sg_bam": sg_bam,
-            # The pre-normalized reads stage 5 estimates its FIRST-PASS theta
-            # from, or None. Set means this unit's priors are its own rather
-            # than the sg bam's, which under a shared sg bam is the pool's.
-            "priors_bam": priors_bam,
             "quant_name": quant_name,
             "quant_prefix": os.path.join(cdir, quant_name + "." + lraa_suffix),
         }
-        for s, unit_id, norm_name, quant_name, bam, gtf, sg_bam, priors_bam in units
+        for s, unit_id, norm_name, quant_name, bam, gtf in units
     ]
 
 
@@ -2117,10 +2055,9 @@ def extraction_plan(args, outdir, chunk_root, planned, parent_token):
     # THE BAM THIS CHUNK'S READS COME FROM, and strandless is not free to take it
     # from ``planned``. ``cut_sources`` puts the SELECTION source in there, which
     # with --bam_for_cut_selection or --chunk_plan is a shared SUPERSET of every
-    # caller's reads -- in the single-cell shape the pre-partition library the ~29
-    # cluster bams were split out of. Extracting that would hand every cluster the
-    # whole library's reads under its own cluster's name: identical quant for all
-    # 29, no error anywhere, and the per-input severed accounting still passes
+    # caller's reads. Extracting that would hand every caller the whole superset's
+    # reads under its own name: identical quant for all callers, no error
+    # anywhere, and the per-input severed accounting still passes
     # because a superset drops a superset of the names derived from --bam. MEASURED
     # on the defect: `extraction_plan` built `--bam /tmp/superset.bam` for both
     # chunks of a run whose --bam was /tmp/cluster.bam.
@@ -2134,9 +2071,7 @@ def extraction_plan(args, outdir, chunk_root, planned, parent_token):
         and not getattr(args, "no_reuse_source_bam", False)
     )
     chunk_plan_path = getattr(args, "chunk_plan", None)
-    sg_bam = getattr(args, "bam_for_sg", None)
-    priors_bam = getattr(args, "bam_for_priors", None)
-    local = "stage3_extract_{}{}.margin_{}_maxintron_{}{}{}{}{}".format(
+    local = "stage3_extract_{}{}.margin_{}_maxintron_{}{}{}".format(
         "strandless_" if strandless else "",
         chunk_id,
         args.margin,
@@ -2145,23 +2080,12 @@ def extraction_plan(args, outdir, chunk_root, planned, parent_token):
         # chunk was extracted must not be reported as reusable by a run that
         # would have reused the source, and the reverse.
         ".srcbam" if reuse_source else "",
-        # Same reason for the sg slice, which is another FILE IN this directory:
-        # a run wanting splice-graph evidence must not be served a directory
-        # extracted without it, nor one extracted against a different sg bam.
-        ".sg_" + Util_funcs.file_identity_token(sg_bam) if sg_bam else "",
-        # And for the priors slice, which is a third file in the same directory
-        # and decides this chunk's theta. Empty when no priors bam was given, so
-        # a directory extracted before this input existed still resumes.
-        ".priors_" + Util_funcs.file_identity_token(priors_bam)
-        if priors_bam
-        else "",
         # And the PLAN, when the geometry came from one. Cut positions are then not
         # a function of anything else in this token: two plans over the same bam at
         # the same --margin place different boundaries, so without this a resumed
         # run would serve chunks extracted on one plan's geometry to a run applying
         # another's, and every offset downstream would be silently wrong. Named by
-        # the plan FILE's identity rather than by "a plan was used", for the same
-        # reason the sg slice is.
+        # the plan FILE's identity rather than by "a plan was used".
         ".plan_" + Util_funcs.file_identity_token(chunk_plan_path)
         if chunk_plan_path
         else "",
@@ -2211,10 +2135,6 @@ def extraction_plan(args, outdir, chunk_root, planned, parent_token):
     ]
     if reuse_source:
         cmd.append("--reuse_source_bam")
-    if sg_bam:
-        cmd += ["--sg_bam", os.path.abspath(sg_bam)]
-    if priors_bam:
-        cmd += ["--priors_bam", os.path.abspath(priors_bam)]
     return {
         "kind": "extract",
         "planned": planned,
@@ -2481,8 +2401,6 @@ def assemble_chunks(args, timing, sources, selections, extractions):
                     planned["order"],
                     lraa_output_suffix(args.discovery, args.gtf),
                     bool(args.gtf),
-                    bool(manifest["files"].get("sg_bam")),
-                    bool(manifest["files"].get("priors_bam")),
                 ),
             }
         )
@@ -2536,9 +2454,8 @@ def run_prep_concurrently(
 
     ``chunk_plan`` is the opposite half: a loaded plan whose geometry REPLACES the
     selection, so this phase seeds the extractions themselves. That is what makes
-    ~29 per-cluster runs comparable -- one selection over the pre-partition bam,
-    identical bounds in every caller, each caller extracting its OWN reads and its
-    own slice of the shared splice-graph evidence. With both, there is nothing to
+    two runs comparable chunk for chunk -- one selection, identical bounds in
+    every caller, each caller extracting its OWN reads. With both, there is nothing to
     select and nothing to extract, so the pool is empty by design.
 
     Returns ``(selections, cut_dir, chunks, makespan, allocation)``.
@@ -3021,10 +2938,9 @@ def write_chunk_plan(
 
     ``--chunk_plan`` reads ``geometry``: the cut positions themselves, the segment
     spans they produce, and the parameters that chose them. That is what makes ONE
-    partition applicable to ~29 per-cluster bams, which is the point -- cut
-    placement READS a bam (blocked positions, spanning-read cost), so per-caller
-    selection gives per-caller bounds and the shared splice-graph evidence is then
-    sliced differently in every cluster.
+    partition applicable to several runs, which is the point -- cut placement
+    READS a bam (blocked positions, spanning-read cost), so per-caller selection
+    gives per-caller bounds and two runs could not be compared chunk for chunk.
 
     ``chunks`` is built from ``planned_chunks`` -- the SAME generator stage 3
     iterates and ``assemble_chunks`` builds its records from -- rather than from
@@ -3186,8 +3102,7 @@ def selections_from_chunk_plan(plan, path, args, contigs, timing=None):
     Cut selection is SKIPPED: this returns exactly what
     ``run_prep_concurrently`` would have produced by running it, so
     ``planned_chunks`` assigns the same ids, regions and ``order`` counters, and
-    the extractor is handed the same bounds -- against THIS run's own ``--bam``
-    and ``--bam_for_sg``.
+    the extractor is handed the same bounds -- against THIS run's own ``--bam``.
 
     THE CONTIGS THIS RUN WILL PROCESS are checked, not every contig the plan
     names. A plan is genome-wide and a caller need not be: ``LRAA_runner.wdl``
@@ -3556,34 +3471,11 @@ def rebuild_chunk_record(plan, chunk_id, outdir):
             "the whole input bam rather than a mini bam. Re-run make-chunks with "
             "--no_reuse_source_bam".format(chunk_id)
         )
-    if manifest.get("sg_bam_reused_from_source"):
-        raise PipelineError(
-            "chunk {} was extracted with sg-source reuse, so its manifest names "
-            "the whole splice-graph bam rather than this chunk's slice of it. "
-            "Re-run make-chunks with --no_reuse_source_bam".format(chunk_id)
-        )
-    if manifest.get("priors_bam_reused_from_source"):
-        raise PipelineError(
-            "chunk {} was extracted with priors-source reuse, so its manifest "
-            "names the whole priors bam rather than this chunk's slice of it. "
-            "Re-run make-chunks with --no_reuse_source_bam".format(chunk_id)
-        )
-    # Read BEFORE files is rebuilt below, which is the point: whether this chunk
-    # carries caller-supplied evidence or caller-supplied priors is a fact about
-    # what was extracted, while the rebuilt dict is only about where those files
-    # live on THIS machine. A rebuild that omitted either key would not fail --
-    # the leaf would build the graph from its own reads, or estimate theta from
-    # the pool, which is the very defect these inputs exist to close, visible
-    # nowhere on the driver's machine.
-    had_sg_bam = bool(manifest["files"].get("sg_bam"))
-    had_priors_bam = bool(manifest["files"].get("priors_bam"))
     manifest["files"] = {
         "fasta": "{}.fa".format(prefix),
         "bam": "{}.bam".format(prefix),
         "gtf": "{}.gtf".format(prefix) if entry["has_gtf"] else None,
         "dropped_reads": "{}.dropped_reads.txt".format(prefix),
-        "sg_bam": "{}.sg.bam".format(prefix) if had_sg_bam else None,
-        "priors_bam": "{}.priors.bam".format(prefix) if had_priors_bam else None,
     }
 
     units = chunk_quant_units(
@@ -3595,8 +3487,6 @@ def rebuild_chunk_record(plan, chunk_id, outdir):
         entry["order"],
         lraa_suffix=plan["lraa_suffix"],
         has_gtf=entry["has_gtf"],
-        has_sg_bam=had_sg_bam,
-        has_priors_bam=had_priors_bam,
     )
     return {
         "chunk_id": chunk_id,
@@ -3696,7 +3586,6 @@ def lraa_cmd(
     out_prefix,
     num_total_reads,
     cpu_budget,
-    bam_for_priors=None,
     oversimplify=None,
     worker_config_json=None,
 ):
@@ -3713,13 +3602,6 @@ def lraa_cmd(
     counted against the full one, which is what ``--bam_for_sg`` with ``--no_norm``
     says. That is the same composition LRAA performs internally when it normalizes
     for itself, moved out to stage 4 so it runs per chunk and in parallel.
-
-    ``bam_for_priors`` is the third bam and the third ROLE: the slice this unit
-    estimates its first-pass theta from. Forwarded only when the caller supplied
-    one, so a run without it produces the identical argv it always did. With a
-    SHARED ``--bam_for_sg`` and no priors slice, that estimate is taken over
-    pooled evidence and every caller's ambiguous-read apportionment depends on
-    every other caller's expression -- see LRAA's ``_first_pass_assignment_bam``.
 
     ``--min_mapping_quality``/``--min_mapping_quality_for_final_quant`` are forwarded
     RAW, not through ``resolve_min_mapping_quality`` -- that resolver is for THIS
@@ -3774,11 +3656,6 @@ def lraa_cmd(
         "--min_mapping_quality_for_final_quant",
         str(args.min_mapping_quality_for_final_quant),
     ]
-    # ONLY when the caller supplied one: absent, LRAA's own pass-1 resolution is
-    # unchanged and this argv is byte-identical to the one every chunked run has
-    # always produced.
-    if bam_for_priors:
-        cmd += ["--bam_for_priors", bam_for_priors]
     if args.HiFi:
         cmd.append("--HiFi")
     if getattr(args, "no_rdna_mask", False):
@@ -3910,13 +3787,6 @@ def split_chunk_by_strand(args, ckpt, chunk, rss_interval):
     only ever applies to a whole contig, and a name cannot carry the
     1-based/0-based boundary error a region can.
 
-    THE AUXILIARY SLICES ARE SPLIT HERE TOO -- the splice-graph evidence and the
-    priors -- by the same tool at the same cap and under the same reuse rule, in
-    ONE loop rather than a copy per role. A unit's reads, its evidence and its
-    priors have to be the same orientation of the same chunk; any divergence in
-    how the files are split is a splice graph built from the other strand's
-    reads, or a theta estimated from them.
-
     Returns ``(step record, token stages 4-5 chain onto, counts)``.
     """
 
@@ -3928,42 +3798,13 @@ def split_chunk_by_strand(args, ckpt, chunk, rss_interval):
     split_prefix = "{}.strand".format(prefix)
     reused = bool(manifest.get("bam_reused_from_source"))
     source_bam = manifest["files"]["bam"] if reused else "{}.bam".format(prefix)
-    # ``.get`` on a possibly-absent ``files`` for the same reason line 3340 only
-    # indexes it under ``reused``: a manifest that never named files is a legal
-    # shape here (hand-built fixtures, and any chunk extracted before the
-    # auxiliary slices existed), and an unconditional index turned that into a
-    # KeyError three stages after the manifest was read.
-    files = manifest.get("files") or {}
-    aux = [
-        {
-            "role": role,
-            "source": files.get(role + "_bam"),
-            "reused": bool(manifest.get(role + "_bam_reused_from_source")),
-            "split_prefix": "{}.{}.strand".format(prefix, role),
-            "what": what,
-        }
-        for role, what in (("sg", "sg slice"), ("priors", "priors slice"))
-    ]
-    aux = [entry for entry in aux if entry["source"]]
     token = chain_token(
-        "stage3b_split_{}.maxintron_{}{}{}".format(
+        "stage3b_split_{}.maxintron_{}{}".format(
             cid,
             args.max_intron_length,
             # In the sentinel because it decides WHICH FILE was read: a resumed
             # run must not report a split of a mini bam as a split of the source.
             ".srcbam_" + chunk["chrom"] if reused else "",
-            # Each auxiliary slice is split by this same stage, so its identity
-            # decides this stage's output too. Named here rather than merely
-            # inherited from the extraction token, because on the ``--only_chunk``
-            # path the upstream token is a constant naming the chunk and nothing
-            # else. An sg-only chunk still gets exactly ".sg_<token>", so a
-            # directory split before the priors slice existed still resumes.
-            "".join(
-                ".{}_{}".format(
-                    entry["role"], Util_funcs.file_identity_token(entry["source"])
-                )
-                for entry in aux
-            ),
         ),
         chunk["upstream_token"],
     )
@@ -3996,25 +3837,8 @@ def split_chunk_by_strand(args, ckpt, chunk, rss_interval):
     ] + _genome_args(reused)
     if reused:
         cmd += ["--contig", chunk["chrom"]]
-    for entry in aux:
-        entry["cmd"] = [
-            sys.executable,
-            SEPARATE_BAM,
-            "--bam",
-            entry["source"],
-            "--output_prefix",
-            entry["split_prefix"],
-            "--max_intron_length",
-            str(args.max_intron_length),
-            # Same rule as the primary split above: these bams feed the same strand
-            # graphs, so they must partition by the same corroborated strand.
-        ] + _genome_args(entry["reused"])
-        if entry["reused"]:
-            entry["cmd"] += ["--contig", chunk["chrom"]]
     if ckpt.done(token):
         step = {"step": "stage3b_strand_split", "reused": True, "cmd": cmd}
-        for entry in aux:
-            step[entry["role"] + "_split"] = {"reused": True, "cmd": entry["cmd"]}
     else:
         step = run_step(
             "stage3b_strand_split_{}".format(cid),
@@ -4023,32 +3847,9 @@ def split_chunk_by_strand(args, ckpt, chunk, rss_interval):
             chunk["dir"],
             rss_interval,
         )
-        for entry in aux:
-            step[entry["role"] + "_split"] = run_step(
-                "stage3b_strand_split_{}_{}".format(entry["role"], cid),
-                entry["cmd"],
-                chunk["log"],
-                chunk["dir"],
-                rss_interval,
-            )
         ckpt.mark(token)
 
     counts = verify_chunk_split(chunk, split_prefix)
-    for entry in aux:
-        # Against the extractor's OWN counts for that role, never the read
-        # counts: an auxiliary bam is normalized and the reads are not, so the
-        # two accountings are different numbers by design and a check that mixed
-        # them would fail on correct output. A partition that does not add up
-        # here has lost records, and lost records are a quietly sparser splice
-        # graph or a quietly different theta -- no error either way.
-        counts.update(
-            verify_chunk_split(
-                chunk,
-                entry["split_prefix"],
-                counts_prefix=entry["role"] + "_",
-                what=entry["what"],
-            )
-        )
     # Rewritten on every pass, sentinel or not: it is a few hundred kB of text
     # and a resumed run must find the files, not the sentinel that says they
     # were once written.
@@ -4132,7 +3933,7 @@ def split_chunk_gtf_by_strand(chunk, split_prefix):
     }
 
 
-def verify_chunk_split(chunk, split_prefix, counts_prefix="", what="mini bam"):
+def verify_chunk_split(chunk, split_prefix):
     """Prove the in-chunk split partitioned the chunk and discarded nothing.
 
     Two identities, both exact, both cheap, and checked on every chunk of every
@@ -4153,16 +3954,11 @@ def verify_chunk_split(chunk, split_prefix, counts_prefix="", what="mini bam"):
        turned on the counts would differ by exactly
        ``num_records_strand_flipped`` -- by design, not by fault -- and this
        check would have to become the sum alone.
-
-    ``counts_prefix`` selects WHICH of the extractor's accountings to check
-    against: ``""`` for the read bam, ``"sg_"`` for the splice-graph slice,
-    ``"priors_"`` for the theta-priors slice. They are separate keys in the
-    manifest precisely so that this check can be run once per role without any
-    set of numbers being able to excuse another.
     """
 
+    what = "mini bam"
     counts = chunk["manifest"]["counts"]
-    emitted = counts[counts_prefix + "alignments_emitted"]
+    emitted = counts["alignments_emitted"]
     observed = {}
     for strand in ("+", "-"):
         bam = "{}.{}.bam".format(split_prefix, strand)
@@ -4193,8 +3989,8 @@ def verify_chunk_split(chunk, split_prefix, counts_prefix="", what="mini bam"):
         )
 
     expected = (
-        counts.get(counts_prefix + "alignments_emitted_forward"),
-        counts.get(counts_prefix + "alignments_emitted_reverse"),
+        counts.get("alignments_emitted_forward"),
+        counts.get("alignments_emitted_reverse"),
     )
     if None not in expected and (observed["+"], observed["-"]) != expected:
         raise PipelineError(
@@ -4213,11 +4009,11 @@ def verify_chunk_split(chunk, split_prefix, counts_prefix="", what="mini bam"):
         )
 
     return {
-        counts_prefix + "alignments_emitted": emitted,
-        counts_prefix + "records_plus": observed["+"],
-        counts_prefix + "records_minus": observed["-"],
-        counts_prefix + "records_total": total,
-        counts_prefix + "records_lost": emitted - total,
+        "alignments_emitted": emitted,
+        "records_plus": observed["+"],
+        "records_minus": observed["-"],
+        "records_total": total,
+        "records_lost": emitted - total,
     }
 
 
@@ -4249,173 +4045,115 @@ def _process_unit(
 
     uid = unit["sentinel_id"]
     counted_mask_bed, worker_config_json = chunk_counted_genes_mask(args, chunk)
-    sg_bam = unit.get("sg_bam")
-    priors_bam = unit.get("priors_bam")
-    if sg_bam:
-        # STAGE 4 IS SKIPPED, only here and deliberately, and what it skips is
-        # normalizing THIS UNIT'S OWN READS to build the splice graph from --
-        # which is precisely what ``--bam_for_sg`` says not to do, because the
-        # caller already supplied that evidence normalized. Thinning it a second
-        # time COMPOSES two acceptance rates: the splice graph divides each
-        # read's acceptance probability back out through XW (LRAA:165-192), so a
-        # second pass leaves the graph's weights disagreeing with the reads that
-        # built it. LRAA refuses to re-normalize a --bam_for_sg for exactly this
-        # reason (LRAA:2329-2340); this is that same decision taken one stage
-        # earlier, where the subprocess would otherwise have run.
-        #
-        # The priors slice does not enter this decision and never did: it too
-        # arrives pre-normalized, so there is nothing for stage 4 to do for it
-        # either, and a unit carrying priors but no sg evidence still normalizes
-        # its own reads below -- it needs a splice graph, and its priors are not
-        # one.
-        norm_bam = None
-        # Stage 5 chains onto whatever this branch produces, so the skip still
-        # has to name the evidence's identity. Without it a resumed unit could be
-        # served a quant built against DIFFERENT evidence purely because no
-        # normalization ran for the sentinel to key on.
-        quant_upstream_token = chain_token(
-            "stage4_skipped_presupplied_sg_{}.sg_{}".format(
-                uid, Util_funcs.file_identity_token(sg_bam)
+    # Same genome LRAA itself will be handed below (genome="{}.fa".format(prefix)
+    # at the lraa_cmd call further down) -- built here too because stage 4's
+    # normalize_bam_by_strand.py subprocess needs a BED, not the in-process mask
+    # the per-chunk LRAA invocation builds for itself. RdnaMask.build_rdna_mask_bed
+    # caches on (genome, cassette, pad) identity, so calling it again for the
+    # chunk's OTHER orientation, or again inside that LRAA invocation's own
+    # main(), is a cache hit rather than a second minimap2 run.
+    rdna_mask_bed = None
+    if not getattr(args, "no_rdna_mask", False):
+        rdna_fasta = RdnaMask.resolve_rdna_fasta(
+            getattr(args, "rdna_mask_fasta", None)
+        )
+        rdna_mask_bed = RdnaMask.build_rdna_mask_bed(
+            "{}.fa".format(prefix),
+            rdna_fasta,
+            cache_dir=os.path.join(cdir, "__rdna_mask_cache"),
+        )
+
+    if counted_mask_bed:
+        # Only when set, so runs without it keep their sentinels.
+        upstream_token = chain_token(
+            "counted_genes_mask.{}".format(
+                Util_funcs.file_identity_token(counted_mask_bed)
             ),
             upstream_token,
         )
+
+    norm_bam = unit["norm_bam"]
+    quant_upstream_token = chain_token(
+        # maxintron is passed to the normalizer below, so it decides these
+        # contents and has to name them. So does min_per_id: the normalizer
+        # discards alignments below it before measuring depth, so the same
+        # input at a different threshold yields a different normalized bam,
+        # and a cache written before it was forwarded must not be reused.
+        # Same for min_mapping_quality, added alongside it below --
+        # previously absent from both this token and norm_cmd, so a
+        # non-default value from the command line silently normalized as
+        # though it were 0.
+        "stage4_norm_{}.maxcov_{}_dw_{}_seed_{}_origin_{}_maxintron_{}"
+        ".minperid_{}_minmapq_{}_rdnamask_{}".format(
+            uid,
+            args.normalize_max_cov_level,
+            args.depth_window,
+            args.random_seed,
+            chunk["window_origin"],
+            args.max_intron_length,
+            resolve_min_per_id(args),
+            resolve_min_mapping_quality(args),
+            Util_funcs.file_identity_token(rdna_mask_bed)
+            if rdna_mask_bed
+            else "none",
+        ),
+        upstream_token,
+    )
+    norm_cmd = [
+        sys.executable,
+        NORMALIZE_BAM,
+        "--input_bam",
+        unit["bam"],
+        "--output_bam",
+        norm_bam,
+        "--normalize_max_cov_level",
+        str(args.normalize_max_cov_level),
+        "--depth_window",
+        str(args.depth_window),
+        "--random_seed",
+        str(args.random_seed),
+        # The normalizer discards alignments below this before measuring
+        # depth, so it has to be the same value the rest of the run filters
+        # on. Its own help says "must match the consumer's min_per_id"; it
+        # did not, and the chunked and unchunked arms disagreed on a TSS by
+        # 4 bp as a result.
+        "--min_per_id",
+        str(resolve_min_per_id(args)),
+        "--min_mapping_quality",
+        str(resolve_min_mapping_quality(args)),
+        "--max_intron_length",
+        str(args.max_intron_length),
+        # true of both modes' units: strand-first because the whole bam was
+        # split before extraction, strandless because stage 3b split this
+        # chunk above.
+        "--input_is_single_strand",
+        "--window_origin",
+        str(chunk["window_origin"]),
+    ]
+    if rdna_mask_bed:
+        norm_cmd += ["--rdna_mask_bed", rdna_mask_bed]
+    if counted_mask_bed:
+        norm_cmd += ["--counted_genes_mask_bed", counted_mask_bed]
+    if ckpt.done(quant_upstream_token):
         steps.append(
             {
                 "step": "stage4_normalize",
                 "unit": unit["unit_id"],
-                "skipped": "splice-graph evidence was supplied pre-normalized as "
-                "--bam_for_sg; normalizing it again would compose two acceptance "
-                "rates and leave the graph's XW weights disagreeing with the "
-                "reads it was built from",
-                "sg_bam": sg_bam,
+                "reused": True,
+                "cmd": norm_cmd,
             }
         )
     else:
-        # Same genome LRAA itself will be handed below (genome="{}.fa".format(prefix)
-        # at the lraa_cmd call further down) -- built here too because stage 4's
-        # normalize_bam_by_strand.py subprocess needs a BED, not the in-process mask
-        # the per-chunk LRAA invocation builds for itself. RdnaMask.build_rdna_mask_bed
-        # caches on (genome, cassette, pad) identity, so calling it again for the
-        # chunk's OTHER orientation, or again inside that LRAA invocation's own
-        # main(), is a cache hit rather than a second minimap2 run. Built inside
-        # this branch because stage 4 is its only consumer: the sg path above runs
-        # no normalizer, and LRAA builds its own mask in process.
-        rdna_mask_bed = None
-        if not getattr(args, "no_rdna_mask", False):
-            rdna_fasta = RdnaMask.resolve_rdna_fasta(
-                getattr(args, "rdna_mask_fasta", None)
+        steps.append(
+            run_step(
+                "stage4_normalize_{}".format(uid),
+                norm_cmd,
+                log,
+                cdir,
+                rss_interval,
             )
-            rdna_mask_bed = RdnaMask.build_rdna_mask_bed(
-                "{}.fa".format(prefix),
-                rdna_fasta,
-                cache_dir=os.path.join(cdir, "__rdna_mask_cache"),
-            )
-
-        if counted_mask_bed:
-            # Only when set, so runs without it keep their sentinels.
-            upstream_token = chain_token(
-                "counted_genes_mask.{}".format(
-                    Util_funcs.file_identity_token(counted_mask_bed)
-                ),
-                upstream_token,
-            )
-
-        norm_bam = unit["norm_bam"]
-        quant_upstream_token = chain_token(
-            # maxintron is passed to the normalizer below, so it decides these
-            # contents and has to name them. So does min_per_id: the normalizer
-            # discards alignments below it before measuring depth, so the same
-            # input at a different threshold yields a different normalized bam,
-            # and a cache written before it was forwarded must not be reused.
-            # Same for min_mapping_quality, added alongside it below --
-            # previously absent from both this token and norm_cmd, so a
-            # non-default value from the command line silently normalized as
-            # though it were 0.
-            "stage4_norm_{}.maxcov_{}_dw_{}_seed_{}_origin_{}_maxintron_{}"
-            ".minperid_{}_minmapq_{}_rdnamask_{}".format(
-                uid,
-                args.normalize_max_cov_level,
-                args.depth_window,
-                args.random_seed,
-                chunk["window_origin"],
-                args.max_intron_length,
-                resolve_min_per_id(args),
-                resolve_min_mapping_quality(args),
-                Util_funcs.file_identity_token(rdna_mask_bed)
-                if rdna_mask_bed
-                else "none",
-            ),
-            upstream_token,
         )
-        norm_cmd = [
-            sys.executable,
-            NORMALIZE_BAM,
-            "--input_bam",
-            unit["bam"],
-            "--output_bam",
-            norm_bam,
-            "--normalize_max_cov_level",
-            str(args.normalize_max_cov_level),
-            "--depth_window",
-            str(args.depth_window),
-            "--random_seed",
-            str(args.random_seed),
-            # The normalizer discards alignments below this before measuring
-            # depth, so it has to be the same value the rest of the run filters
-            # on. Its own help says "must match the consumer's min_per_id"; it
-            # did not, and the chunked and unchunked arms disagreed on a TSS by
-            # 4 bp as a result.
-            "--min_per_id",
-            str(resolve_min_per_id(args)),
-            "--min_mapping_quality",
-            str(resolve_min_mapping_quality(args)),
-            "--max_intron_length",
-            str(args.max_intron_length),
-            # true of both modes' units: strand-first because the whole bam was
-            # split before extraction, strandless because stage 3b split this
-            # chunk above.
-            "--input_is_single_strand",
-            "--window_origin",
-            str(chunk["window_origin"]),
-        ]
-        if rdna_mask_bed:
-            norm_cmd += ["--rdna_mask_bed", rdna_mask_bed]
-        if counted_mask_bed:
-            norm_cmd += ["--counted_genes_mask_bed", counted_mask_bed]
-        if ckpt.done(quant_upstream_token):
-            steps.append(
-                {
-                    "step": "stage4_normalize",
-                    "unit": unit["unit_id"],
-                    "reused": True,
-                    "cmd": norm_cmd,
-                }
-            )
-        else:
-            steps.append(
-                run_step(
-                    "stage4_normalize_{}".format(uid),
-                    norm_cmd,
-                    log,
-                    cdir,
-                    rss_interval,
-                )
-            )
-            ckpt.mark(quant_upstream_token)
-
-    if priors_bam:
-        # The priors slice decides stage 5's THETA, so a resumed unit must not be
-        # served a quant estimated from different priors. The stage-5 sentinel
-        # keys on argv, and argv cannot say so: the slice path is stable across
-        # runs while its contents are not. Chained here rather than inside either
-        # branch above, because a unit can carry priors with or without
-        # caller-supplied evidence.
-        quant_upstream_token = chain_token(
-            "stage5_priors_{}.priors_{}".format(
-                uid, Util_funcs.file_identity_token(priors_bam)
-            ),
-            quant_upstream_token,
-        )
+        ckpt.mark(quant_upstream_token)
 
     # LRAA derives its scratch roots by string concatenation on
     # --output_prefix ("__{prefix}.contigtmp", "__{prefix}.sgcache"), so an
@@ -4426,11 +4164,7 @@ def _process_unit(
     quant_cmd = lraa_cmd(
         args,
         bam_for_quant=unit["bam"],
-        bam_for_sg=sg_bam or norm_bam,
-        # None unless the caller supplied one. Set, it is the ONLY thing pass 1
-        # reads, and the unit's theta is then estimated from its own normalized
-        # reads rather than from the evidence it shares with every sibling.
-        bam_for_priors=priors_bam,
+        bam_for_sg=norm_bam,
         # ONE mini contig for the pair -- sequence has no orientation and
         # the extraction wrote it once -- but each unit's OWN annotation,
         # because stage 5 quantifies every model its GTF names.
@@ -6179,7 +5913,7 @@ def verify_severed_accounting(cut_dir, chunks, inputs=None, max_intron_length=No
     -- still fails, because no bam can drop fewer reads than the cuts sever.
     Each entry is ``{"label", "bam", "names_key"}``, ``names_key`` naming the
     manifest field holding that input's drops (``dropped_read_names`` for the
-    reads, ``sg_dropped_read_names`` for the splice-graph slice).
+    reads).
     """
 
     selected = severed_read_names(cut_dir, exclude=(EXTRACTION_ONLY_DROPS,))
@@ -6221,8 +5955,7 @@ def verify_severed_accounting(cut_dir, chunks, inputs=None, max_intron_length=No
                 "dropped_by_extraction": len(actual),
                 # Drops no cut is responsible for: an alignment ending past its
                 # contig. Reported per input rather than folded into the run-level
-                # number below, because for the sg slice there is no baseline arm
-                # to subtract them from and the count is the only record of them.
+                # number below.
                 "dropped_beyond_cuts": len(actual - derived),
             }
 
@@ -6317,21 +6050,6 @@ def roll_up_split_accounting(chunks):
         "records_quantified": total["records_total"],
         "records_lost_in_split": total["records_lost"],
     }
-    # Only when the run had splice-graph evidence to split. Reported at all
-    # because evidence lost in the split is not visible in any quant number: the
-    # graph is simply sparser, so the run succeeds with fewer junctions.
-    # ``in`` rather than indexing, because a Counter would answer 0 and a zero
-    # here would read as "no evidence records" instead of "no evidence".
-    if "sg_alignments_emitted" in total:
-        rolled.update(
-            {
-                "sg_alignments_emitted": total["sg_alignments_emitted"],
-                "sg_records_plus": total["sg_records_plus"],
-                "sg_records_minus": total["sg_records_minus"],
-                "sg_records_quantified": total["sg_records_total"],
-                "sg_records_lost_in_split": total["sg_records_lost"],
-            }
-        )
     return rolled
 
 
@@ -6584,36 +6302,6 @@ def build_parser():
     # `parse_args` enforces the requirement for CLI callers, `run` for both.
     parser.add_argument("--bam", default=None, help="input bam of aligned reads")
     parser.add_argument(
-        "--bam_for_sg",
-        default=None,
-        help="OPTIONAL pre-normalized splice-graph evidence, supplied by the "
-        "caller and partitioned per chunk so every unit sees the same evidence "
-        "the unchunked run would have seen. --bam remains the READS: they are "
-        "what is counted and what sets the TPM denominator. This exists for the "
-        "single-cell shape where ~29 per-cluster quant jobs must share ONE splice "
-        "graph (WDL/LRAA_quant_by_cluster.wdl); chunking used to manufacture its "
-        "own sg bam per unit, which silently destroyed that. Stage 4 is skipped "
-        "for a unit that has one and stage 5 gets --bam_for_sg <slice> --no_norm. "
-        "REQUIRES --bam_for_cut_selection: without it the cuts come from --bam, "
-        "so every caller slices the shared evidence at its own boundaries",
-    )
-    parser.add_argument(
-        "--bam_for_priors",
-        default=None,
-        help="OPTIONAL pre-normalized bam the per-chunk LRAA estimates its "
-        "FIRST-PASS theta from, supplied by the caller and partitioned per chunk "
-        "on this run's own geometry exactly as --bam_for_sg is. Three roles, "
-        "three files: --bam_for_sg is ONE splice graph shared across cell "
-        "clusters, this is THIS cluster's own normalized reads, and --bam is the "
-        "full cluster bam the second pass assigns. Without it a cluster's theta "
-        "is estimated over the SHARED sg slice, so every cluster's ambiguous-read "
-        "apportionment depends on every other cluster's expression -- pooled "
-        "priors reported as cluster-local quant. Stage 4 is skipped for a unit "
-        "that has one (it arrived normalized) and stage 5 gets "
-        "--bam_for_priors <slice>. Strandless chunking only, because stage 3b, "
-        "which splits it, runs only for a strandless chunk",
-    )
-    parser.add_argument(
         "--bam_for_cut_selection",
         default=None,
         help="the bam CUT POSITIONS are chosen from. Default --bam, which is "
@@ -6621,7 +6309,7 @@ def build_parser():
         "--bam this plan is applied to -- in practice the pre-partition input the "
         "per-caller bams were split out of. A cut safe in the superset is safe in "
         "every subset, so every caller gets identical geometry AND none of them "
-        "loses a read. Strandless chunking only",
+        "loses a read. Strandless chunking only; not combinable with --chunk_plan",
     )
     parser.add_argument("--genome_fa", default=None, help="genome fasta")
     parser.add_argument(
@@ -6786,7 +6474,7 @@ def build_parser():
         "difference from --stop_after_make_chunks: that flag extracts every chunk "
         "of the bam it is given (~300 of them on a whole genome), and here the "
         "extraction belongs to the callers. Emit ONE plan from the pre-partition "
-        "bam, then hand it to every per-cluster run with --chunk_plan: selection "
+        "bam, then hand it to every run with --chunk_plan: selection "
         "is paid once, extraction once per caller, and all of them cut at "
         "identical positions. GEOMETRY ONLY -- no -N is needed or recorded as "
         "authoritative, because the TPM denominator belongs to whoever quantifies",
@@ -6796,8 +6484,8 @@ def build_parser():
         default=None,
         metavar="PATH",
         help="apply the geometry in a plan from --emit_cut_plan instead of "
-        "selecting cuts. Extraction runs against THIS run's --bam and "
-        "--bam_for_sg, and this run's own -N is the TPM denominator; the plan "
+        "selecting cuts. Extraction runs against THIS run's --bam, and this "
+        "run's own -N is the TPM denominator; the plan "
         "supplies nothing but where the boundaries are. Refused if any parameter "
         "that decides a cut disagrees with the plan's, if a contig this run "
         "processes is missing from the plan or differs in length -- a plan "
@@ -6805,9 +6493,8 @@ def build_parser():
         "answer -- or if a cut SEVERS a gene locus in this run's --gtf, which no "
         "chunk would then contain. A cut merely within --margin of a locus is a "
         "WARNING with a per-run count: the locus is held whole by one chunk and "
-        "the cost is reads of it that overhang the boundary. Satisfies "
-        "--bam_for_sg's shared-geometry requirement, so --bam_for_cut_selection "
-        "is neither needed nor accepted with it",
+        "the cost is reads of it that overhang the boundary. Not accepted "
+        "with --bam_for_cut_selection",
     )
     # Defaults come from the canonical definition rather than a second copy. These
     # were hardcoded here and happened to agree with LRAA_Globals; a change to
@@ -7470,8 +7157,6 @@ def _run_inner(args):
             "--only_chunk processes an already-extracted chunk and "
             "--stop_after_make_chunks produces them; pick one"
         )
-    sg_bam = getattr(args, "bam_for_sg", None)
-    priors_bam = getattr(args, "bam_for_priors", None)
     cut_bam = getattr(args, "bam_for_cut_selection", None)
     emit_plan = getattr(args, "emit_cut_plan", None)
     chunk_plan_path = getattr(args, "chunk_plan", None)
@@ -7520,109 +7205,16 @@ def _run_inner(args):
             "the whole-contig control would be skipped silently. Run "
             "--arm chunked."
         )
-    if sg_bam and not cut_bam and not chunk_plan_path:
-        # ACCEPTED with --chunk_plan, and that is not a loosening: a shared plan
-        # IS the shared geometry this refusal was demanding, and a stronger form
-        # of it -- the positions themselves rather than a bam to re-derive them
-        # from, checked against every parameter that could have moved them.
-        #
-        # REFUSED rather than resolved, because both available answers are wrong
-        # and neither is detectable downstream.
-        #
-        # Selecting on --bam gives every caller its OWN cut coordinates: cut
-        # placement reads the bam (blocked positions, spanning-read cost), so the
-        # ~29 per-cluster jobs sharing one sg bam would each slice that shared
-        # evidence at different boundaries and each build a different splice graph
-        # near every cut. That is the cross-caller incomparability --bam_for_sg
-        # exists to remove.
-        #
-        # Selecting on the sg bam is worse. Normalization REMOVES reads, so a
-        # position spanned by nothing in the sg bam can still be spanned by a raw
-        # read in a caller's bam; extraction drops that read, no selector named
-        # it, and the chunked arm loses a read the unchunked run counts. Silent,
-        # and against the parity the whole chunked design rests on.
-        raise PipelineError(
-            "--bam_for_sg needs --bam_for_cut_selection naming an unthinned "
-            "SUPERSET of every --bam this plan is applied to (in practice the "
-            "pre-partition input the per-caller bams were split out of). "
-            "Selecting cuts on --bam instead would give each caller its own cut "
-            "geometry, so the shared splice-graph evidence would be sliced at "
-            "different boundaries per caller -- the guarantee --bam_for_sg "
-            "exists to restore. Selecting them on the sg bam is not the "
-            "alternative: it is coverage-normalized, so a cut can look "
-            "unspanned there while a raw read in --bam spans it, and that read "
-            "is then dropped by extraction and named by nobody. "
-            "--chunk_plan PATH satisfies this too, and is the cheaper shape: one "
-            "--emit_cut_plan run over that same superset, then every caller "
-            "applies the plan instead of re-selecting on it."
-        )
-    if (sg_bam or priors_bam) and args.arm in ("baseline", "both"):
-        raise PipelineError(
-            "--bam_for_sg and --bam_for_priors have no baseline arm: the control "
-            "normalizes the whole contig for itself, so it would build its splice "
-            "graph from evidence the chunked arm never saw and estimate theta "
-            "from reads the chunked arm never used, and the two arms would not be "
-            "comparable. Run --arm chunked."
-        )
-    for name, value in (
-        ("--bam_for_sg", sg_bam),
-        ("--bam_for_priors", priors_bam),
-        ("--bam_for_cut_selection", cut_bam),
-    ):
-        if not value:
-            continue
+    if cut_bam:
         if not args.strandless_chunks:
             raise PipelineError(
-                "{} is strandless-chunking only. Strand-first splits the whole "
-                "bam by orientation before cutting, so there is no such split of "
-                "a caller-supplied bam: the shared evidence has none to cut "
-                "against, and the priors slice has no orientation-pure form for a "
-                "unit to read. Stage 3b, which produces both, runs only for a "
-                "strandless chunk.".format(name)
+                "--bam_for_cut_selection is strandless-chunking only. Strand-first "
+                "selects cuts over the stage-1 orientation split of --bam itself."
             )
-        if not os.path.exists(value):
-            raise PipelineError("{} {} does not exist".format(name, value))
-        if args.bam and os.path.realpath(value) == os.path.realpath(args.bam):
-            if name == "--bam_for_sg":
-                raise PipelineError(
-                    "--bam_for_sg and --bam resolve to the same file, so the "
-                    "splice graph would be built from the reads being counted "
-                    "with no normalization anywhere. LRAA refuses the same "
-                    "composition (LRAA:1945-1957). Drop the flag and let each "
-                    "chunk normalize its own reads."
-                )
-            if name == "--bam_for_priors":
-                raise PipelineError(
-                    "--bam_for_priors and --bam resolve to the same file, so pass "
-                    "1 would estimate theta over the very population pass 2 "
-                    "assigns -- the no-priors configuration, spelled with an "
-                    "extra slice extracted per chunk. LRAA refuses it downstream "
-                    "too: --bam must carry no XW weight and --bam_for_priors "
-                    "must. Drop the flag, or name this caller's own NORMALIZED "
-                    "reads."
-                )
-    if sg_bam and cut_bam and os.path.realpath(sg_bam) == os.path.realpath(cut_bam):
-        raise PipelineError(
-            "--bam_for_cut_selection and --bam_for_sg resolve to the same file. "
-            "The sg bam is coverage-normalized, so it is a SUBSET of the reads "
-            "being extracted: a cut it shows as unspanned can still be spanned "
-            "by a raw read, which extraction then drops with no selector having "
-            "named it -- read loss the chunked arm reports as success. The "
-            "selection source must be an unthinned superset."
-        )
-    if sg_bam and priors_bam and Util_funcs.paths_name_one_file(sg_bam, priors_bam):
-        raise PipelineError(
-            "--bam_for_sg and --bam_for_priors are ONE file. That is the POOLED "
-            "configuration --bam_for_priors exists to discourage: the sg bam is ONE "
-            "splice graph shared by every cell cluster, so a theta estimated over it "
-            "apportions this caller's ambiguous reads by every other caller's "
-            "expression -- and it looks like it worked, because each caller still "
-            "reports its own read totals. Compared by device and inode, so a second "
-            "path, a symlink or a hard link is caught; a byte-identical COPY is not, "
-            "and cannot be without hashing the bams, so passing this does not rule "
-            "the pooled shape out. Name this caller's OWN normalized reads, or pass "
-            "no --bam_for_priors and get today's behaviour."
-        )
+        if not os.path.exists(cut_bam):
+            raise PipelineError(
+                "--bam_for_cut_selection {} does not exist".format(cut_bam)
+            )
 
     required = ["output_dir"] if args.only_chunk else ["bam", "genome_fa", "output_dir"]
     if not args.discovery and not args.only_chunk:
@@ -7857,17 +7449,13 @@ def _run_inner(args):
         # behind minutes of indexing.
         if args.strandless_chunks:
             ensure_bam_index(args.bam)
-            # Both are fetched by coordinate as well: the selection source by
-            # cut_selection_plan and by derived_severed_names, the sg bam by the
-            # per-chunk extractor. Indexed here for the same reason --bam is,
-            # rather than discovered missing inside a pool worker.
-            for extra in (
-                getattr(args, "bam_for_cut_selection", None),
-                getattr(args, "bam_for_sg", None),
-                getattr(args, "bam_for_priors", None),
-            ):
-                if extra:
-                    ensure_bam_index(extra)
+            # The selection source is fetched by coordinate as well, by
+            # cut_selection_plan and by derived_severed_names. Indexed here for the
+            # same reason --bam is, rather than discovered missing inside a pool
+            # worker.
+            cut_source = getattr(args, "bam_for_cut_selection", None)
+            if cut_source:
+                ensure_bam_index(cut_source)
         sources = cut_sources(args, strand_bams, inputs_token, split_token)
         # Stages 2 and 3 are ONE pool now rather than two serial loops, so they
         # are entered together. A dry run selects and stops: the selection is real
@@ -7962,22 +7550,6 @@ def _run_inner(args):
                     "names_key": "dropped_read_names",
                 }
             ]
-            if getattr(args, "bam_for_sg", None):
-                severed_inputs.append(
-                    {
-                        "label": "splice_graph_evidence",
-                        "bam": os.path.abspath(args.bam_for_sg),
-                        "names_key": "sg_dropped_read_names",
-                    }
-                )
-            if getattr(args, "bam_for_priors", None):
-                severed_inputs.append(
-                    {
-                        "label": "theta_priors",
-                        "bam": os.path.abspath(args.bam_for_priors),
-                        "names_key": "priors_dropped_read_names",
-                    }
-                )
         timing["severed_read_accounting"] = verify_severed_accounting(
             cut_dir,
             chunks,

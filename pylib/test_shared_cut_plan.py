@@ -2,18 +2,14 @@
 
 """One cut plan, emitted once, applied by every caller.
 
-The defect this closes: cut POSITIONS were per-caller. Cut placement READS a bam
--- blocked positions and the spanning-read cost are both computed from it -- so
-the ~29 per-cluster quant jobs of WDL/LRAA_quant_by_cluster.wdl each chose their
-own boundaries, and the ONE shared depth-normalized bam they are handed as
-`--bam_for_sg` was therefore sliced at a different geometry in every cluster.
-Each cluster then built a different splice graph near every cut, which is exactly
-the cross-cluster comparability supplying one sg bam exists to provide.
+Cut POSITIONS are per-caller by default. Cut placement READS a bam -- blocked
+positions and the spanning-read cost are both computed from it -- so two runs over
+different reads choose different boundaries and cannot be compared chunk for chunk.
 
-`--bam_for_cut_selection` fixed the geometry by naming a shared superset every
-caller re-selects on, which pays selection ~29 times. `--emit_cut_plan` pays it
-ONCE, over the pre-partition bam, and `--chunk_plan` applies that geometry to
-each caller's own reads.
+`--bam_for_cut_selection` fixes the geometry by naming a shared superset every
+caller re-selects on, which pays selection once per caller. `--emit_cut_plan` pays
+it ONCE, over the superset, and `--chunk_plan` applies that geometry to each
+caller's own reads.
 
 What these tests hold:
 
@@ -48,8 +44,8 @@ What these tests hold:
   shard is itself a chunked run holding one chromosome, and refusing it would
   break the mode this fix repairs;
 * `LRAA --chunk --chunk_plan` reaches ChunkedRun rather than being parsed and
-  dropped. LRAA builds its chunk args from an allowlist, which is how
-  `--bam_for_sg` came to be silently ignored on every chunked run.
+  dropped. LRAA builds its chunk args from an allowlist, and an unlisted flag is
+  parsed and silently ignored.
 """
 
 import json
@@ -724,55 +720,6 @@ def test_a_genome_wide_plan_applies_to_a_single_contig_run(
     assert [(row[0], "{}:{}-{}".format(row[1], row[2], row[3])) for row in geometry] == (
         planned
     )
-
-
-def test_chunk_plan_with_bam_for_sg_is_accepted_and_slices_the_shared_evidence(
-    tmp_path, inputs, shared_plan
-):
-    """The refusal accepts a plan, because a plan IS the shared geometry.
-
-    `--bam_for_sg` without a shared geometry source is refused: cuts from `--bam`
-    give every caller its own bounds, and cuts from the thinned sg bam let a cut
-    look unspanned where a raw read spans it. A plan answers both.
-    """
-
-    genome, gtf, _superset, reads, lengths = inputs
-    plan_path, _plan, _cuts = shared_plan
-    caller = _write_bam(
-        tmp_path / "sg_caller.bam",
-        [r for r in reads if r[1] == CONTIG],
-        lengths=lengths,
-    )
-    evidence = _write_bam(
-        tmp_path / "sg_evidence.bam",
-        [r for r in reads if r[1] == CONTIG][::3],
-        lengths=lengths,
-        xw=0.5,
-    )
-
-    _ok(
-        _apply(
-            tmp_path,
-            genome,
-            gtf,
-            caller,
-            plan_path,
-            "sg",
-            "--bam_for_sg",
-            evidence,
-            "--contigs",
-            CONTIG,
-            "--stop_after_make_chunks",
-        )
-    )
-    workdir = tmp_path / "work_sg"
-    slices = sorted(workdir.glob("chunks/*/chunk.sg.bam"))
-    assert len(slices) == len(_geometry(workdir))
-    for manifest in _manifests(workdir):
-        assert manifest["files"]["sg_bam"]
-        assert "sg_dropped_read_names" in manifest
-    accounting = _timing(workdir)["severed_read_accounting"]
-    assert "splice_graph_evidence" in accounting["per_input"]
 
 
 # ----------------------------------------------------------------- the refusals
@@ -1890,8 +1837,7 @@ def test_a_contig_absent_from_this_runs_bam_is_refused(tmp_path, inputs, shared_
 def test_lraa_chunk_forwards_chunk_plan_instead_of_ignoring_it(tmp_path, inputs):
     """LRAA builds its chunk args from an ALLOWLIST.
 
-    An unlisted flag is parsed and silently discarded, which is how `--bam_for_sg`
-    came to be ignored on every chunked run. Dropped here, every caller would go
+    An unlisted flag is parsed and silently discarded. Dropped here, every caller would go
     back to selecting its own geometry with nothing to say so, since a plan that
     never arrives cannot mismatch. The plan named below does not exist, so the
     proof is that ChunkedRun's own refusal is what comes back.

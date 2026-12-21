@@ -599,7 +599,7 @@ task split_pooled_quant_by_cluster {
     command <<<
         set -euo pipefail
 
-        # The helper is INLINED, like merge_bams' header check in LRAA_quant_by_cluster.wdl:
+        # The helper is INLINED:
         # this task runs in a separately pinned image while the .wdl comes from the
         # checkout, so calling a newly added script by name breaks whenever the two are
         # out of step. The text between the markers is util/sc/tracking_to_cluster_pseudobulk_exprs.py

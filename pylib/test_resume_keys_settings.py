@@ -59,7 +59,6 @@ def _job(tmp_path, **config):
         genome_fasta_filename=fasta,
         bam_file_for_sg=bam,
         bam_file_for_quant=bam,
-        bam_file_for_priors=None,
         input_gtf=gtf,
         config_overrides=cfg,
         QUANT_ONLY=True,

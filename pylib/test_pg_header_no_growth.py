@@ -173,7 +173,6 @@ def test_shipped_call_sites_pass_no_pg():
     repo = Path(__file__).resolve().parents[1]
     expectations = [
         ("util/normalize_bam_by_strand.py", "samtools merge --no-PG"),
-        ("WDL/LRAA_quant_by_cluster.wdl", "samtools merge --no-PG"),
         ("util/partition_data_by_chromosome.py", '"--no-PG"'),
     ]
     for relative, needle in expectations:
@@ -306,69 +305,6 @@ def test_collapse_refuses_when_pg_tags_reference_the_chain(two_bams):
     )
     assert forced.returncode == 0, "--force must override the refusal"
     assert _pg_records(tagged) == []
-
-
-def test_wdl_merge_collapses_before_indexing_and_gates_on_pg_tags():
-    """The WDL merge task must collapse, gate on PG:Z:, and index last.
-
-    merge_bams is reachable with `pre_normalized_cluster_bams`, which bypasses
-    the normalizer that would otherwise have collapsed its inputs, so this task
-    has to handle a dirty chain itself. It does so with samtools alone: the task
-    runs in a separately pinned image while the .wdl is read from the checkout,
-    so calling a newly added helper from here would break on version skew.
-    """
-    repo = Path(__file__).resolve().parents[1]
-    wdl = (repo / "WDL" / "LRAA_quant_by_cluster.wdl").read_text()
-    task = wdl[wdl.index("task merge_bams"):]
-    command = task[task.index("command <<<"): task.index(">>>", task.index("command <<<"))]
-
-    # Negative assertions must look at executable code, not at the comments
-    # explaining why an approach was rejected, nor at the diagnostic strings
-    # that name the helper as a remedy for the operator. Both mention these
-    # strings deliberately, so strip comments and double-quoted literals.
-    code = re.sub(r"#[^\n]*", "", command)
-    bare = re.sub(r'"[^"]*"', '""', code)
-
-    assert "-d PG" in code, "must preflight for PG:Z:-tagged records"
-    assert "exit 2" in code, "must fail rather than emit an uncollapsed BAM"
-    assert "reheader -P -c" in code, "must collapse with reheader, -P to add nothing"
-    assert "samtools view -H" not in bare, (
-        "must not dump the header with samtools view -H: it appends its own "
-        "records and has been seen to hang on headers this size"
-    )
-    assert "collapse_bam_pg_header.py" not in bare, (
-        "must not INVOKE the helper script here: this task runs in a separately "
-        "pinned image while the .wdl is read from the checkout. Naming it inside "
-        "a diagnostic message is fine; calling it is not."
-    )
-
-    # The collapse rewrites the largest artifact the workflow produces, and the
-    # tag preflight is a full decode pass over it. Both must be skipped when the
-    # header is already empty, which is the normal route. Keyed on the measured
-    # header rather than the input route: provenance would wrongly skip a real
-    # chain when a newer .wdl runs against an image lacking the upstream
-    # collapse.
-    assert "samtools view -H" not in bare, "header count must not use samtools"
-    assert 'count(b"\\n@PG")' in code, (
-        "must count @PG exactly from the raw BGZF header, streaming; samtools "
-        "appends one record per chain tip (measured: 1 for an empty chain, 85 "
-        "for 84) and materializing the header needs 2.2-5.8x its size"
-    )
-    assert "gzip.open" in code and "CHUNK" in code, (
-        "the count must read the header in bounded chunks, not all at once"
-    )
-    count_at = code.index('count(b"\\n@PG")')
-    for guarded in ("-d PG", "reheader -P -c"):
-        assert count_at < code.index(guarded), (
-            f"{guarded!r} must be gated behind the @PG count, not run "
-            "unconditionally on every merge"
-        )
-
-    gate = code.index("-d PG")
-    assert gate < code.index("reheader -P -c"), "gate must precede the collapse"
-    assert code.index("reheader -P -c") < code.index("samtools index"), (
-        "collapse must precede indexing: rewriting the header invalidates a .bai"
-    )
 
 
 def _load_collapse_module():

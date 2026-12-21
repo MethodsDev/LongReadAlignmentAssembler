@@ -219,6 +219,31 @@ def test_stream_reads_itself_defaults_on_even_without_chunk(tmp_path):
     assert "needs a first-pass bam thinner than the one it streams" in combined
 
 
+def test_chunked_mode_refuses_a_caller_supplied_bam_for_sg(tmp_path):
+    """Every chunk normalizes its own reads for its splice graph, so a whole-run
+    --bam_for_sg has nowhere to go in chunked mode. Refused before any work, rather
+    than silently ignored. (A chunk worker still gets --bam_for_sg, with --no_chunk.)
+    """
+
+    result = _lraa(
+        "--chunk", "--quant_only", *BASE,
+        "--bam_for_sg", "sg.bam",
+        "--chunk_work_dir", str(tmp_path / "work"),
+    )
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "--bam_for_sg is not available with the chunked pipeline" in combined
+    assert "counting genome-mapped reads" not in combined
+
+
+def test_bam_for_priors_is_no_longer_an_option():
+    """Per-cluster priors were removed with LRAA_quant_by_cluster.wdl."""
+
+    result = _lraa(*BASE, "--no_chunk", "--bam_for_priors", "p.bam")
+    assert result.returncode == 2
+    assert "unrecognized arguments: --bam_for_priors" in result.stderr
+
+
 def test_chunk_appears_in_the_concise_help():
     """A mode nobody can discover is a mode that rots unnoticed."""
 

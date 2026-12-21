@@ -123,84 +123,11 @@ droplet-based single-cell RNA sequencing data. *Genome Biology*, 20(1), 63.
 
 Pertea G, Pertea M. (2020). GFF Utilities: GffRead and GffCompare. *F1000Research*, 9, 304.
 
-## Pass-1 priors: where theta comes from (v0.28.0)
+## Quantifying one cluster on its own
 
-This section describes per-cluster quantification as done by `WDL/LRAA_quant_by_cluster.wdl`.
-The single-cell mode does not use it: it quantifies once, over all cells (see "Per-Cluster
-Pseudobulk" above), reading the full BAM for both passes and normalizing coverage itself, like
-any bulk run. The section is kept for standalone per-cluster runs.
-
-Two-pass quantification estimates isoform abundances first, then uses them to
-apportion reads compatible with more than one isoform. In per-cluster quantification
-those two passes read DIFFERENT files, and a third file supplies the splice graph:
-
-    --bam_for_sg       shared merged normalized BAM   -> splice graph
-    --bam_for_priors   this cluster's normalized reads -> pass-1 theta
-    --bam              this cluster's full reads       -> pass-2 assignment
-
-The graph is shared so every cluster is scored against an identical isoform set;
-without that, clusters discover different isoforms and their output tables cannot be
-placed side by side. Normalization here means coverage thinning to
-`normalize_max_cov_level` with an `XW` tag recording how many reads each survivor
-stands for, so a thinned BAM is a weighted sample rather than a subset -- which is
-why pass 1 can use it (ratios survive thinning) while pass 2 uses the full BAM
-(counts do not).
-
-The shared graph BAM is normalized TWICE — each cluster BAM is thinned, the results are merged,
-and the merged file is thinned again — so its `XW` weights are compounded and, because both passes
-hash the same read names with the same default seed, correlated. MEASURED on `chr19.2M` with 31
-clusters: summed `XW` recovers the original read count to 0.08 % after one pass and reaches 4.53x
-it after the second.
-
-Those compounded weights still do not perturb an abundance, but not because the weight is walled
-off from quantification — it is not. XW weighting is default-on (`LRAA.py:1238`) and honoured by
-EM (`EM.py:90`), `Quantify.py` (`:1849`, `:1871`, `:2244`) and `TranscriptFiltering.py:589`,
-reached through `LRAA_Globals.register_read_weight` (`LRAA.py:1400`, `:1428`, `:1471`) rather than
-by the `get_normalization_weight` name, which is why grepping that one symbol understates it.
-`LRAA.py:1227-1232` is explicit that there is no configuration in which the graph honours the tag
-while EM ignores it.
-
-The protection is which consumer READS which file. The sg BAM is opened only for graph
-construction. Its compounded weights ARE summed there — `Splice_graph.py:608` is an arithmetic
-consumer — but by no EM or quantification consumer, so the effect stays topology-mediated. The
-weights that do
-reach EM come from the other two inputs, and both are sound: `--bam` is refused outright if it
-carries `XW`, so its reads weigh exactly 1 during pass-2 apportionment (ties broken on 3'-end
-agreement); `--bam_for_priors` carries SINGLE-pass weights, measured accurate to 0.08 %, which is
-what theta is estimated from. The sg BAM also supplies nobody's multipaths — the cluster-merged
-GTF's isoforms, the priors reads (`LRAA:6288`) and the full BAM's reads (`LRAA:6502`) are each
-resolved independently against the shared structure from their own alignments.
-
-What the compounding can still affect is which features the shared graph contains, since three
-support thresholds are absolute read counts rather than fractions. That exposure, the immune
-fractional criteria, and the measurement that would settle it are in
-`docs/coverage_normalization.md`.
-
-`--bam_for_priors` exists because pass 1 previously read whichever file supplied the
-graph. In per-cluster quantification that is the POOLED BAM, so each cluster's
-ambiguous reads were apportioned using population-average abundances. The visible
-symptom was every cluster reporting an identical `reads_total`, since that figure is
-a count over the pass-1 BAM.
-
-Precedence is in `_first_pass_assignment_bam` (`LRAA`): priors BAM if given, else
-today's behaviour unchanged -- under `--stream_reads` the coverage-normalized BAM,
-otherwise the BAM being quantified. A caller passing no priors BAM is unaffected, so
-bulk and pseudobulk are untouched.
-
-MEASURED: varying only the priors file, holding `--bam` and `--bam_for_sg` fixed on
-one cluster of a chr19 fixture, moves 152 of 654 transcripts in read assignment and
-215 in TPM while total reads barely change (24,084.3 -> 24,084.7) -- reads are
-redistributed among isoforms, which is what a different apportionment looks like.
-
-Whether cluster-local or pooled theta is more ACCURATE is not established; it would
-need ground truth, such as a simulation with known per-cluster isoform usage. What
-is established is that the choice changes results, and that cluster-specific
-quantification against a shared graph is the historical intent (tag `LRAA_v0.17.5`,
-whose `--bam_for_sg` help text reads "use this BAM file for splice-graph evidence").
-That tag has no theta pass, so it cannot speak to theta's source.
-
-Chunked and unchunked agree exactly -- 0 of 654 transcripts differ -- on ONE cluster
-of a chr19 2 Mb fixture at 10 chunks, once the reads cut selection severs are matched
-across all three inputs. That is the whole tested scope; broader parity is UNMEASURED
-and it does not replace a whole-genome correctness check. Method and the ways this
-comparison goes wrong: `docs/chunked_quant_parity_evaluation.md`.
+The single-cell mode quantifies once, over all cells, and per-cluster counts come from that one
+pooled quant (see "Per-Cluster Pseudobulk" above). There is no separate per-cluster quantification
+workflow. To quantify a cluster's reads by themselves, split the BAM by cluster
+(`util/sc/partition_bam_by_cell_cluster.py`) and run `WDL/LRAA.wdl`, or `LRAA --quant_only`, on
+that cluster's BAM like any bulk sample. Each such run builds its own splice graph and its own
+abundance estimates from that cluster's reads.

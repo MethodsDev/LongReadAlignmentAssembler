@@ -644,7 +644,7 @@ def test_the_pipeline_task_set_is_what_we_think_it_is():
 
     Surface A only looks at tasks that run the pipeline, so a regression in that
     detection would make it inspect nothing and pass everywhere. This names the
-    four tasks that must be in scope; a new one is a deliberate edit here.
+    three tasks that must be in scope; a new one is a deliberate edit here.
     """
 
     found = set()
@@ -658,7 +658,6 @@ def test_the_pipeline_task_set_is_what_we_think_it_is():
         "LRAA_chunk_scatter.wdl::make_chunks",
         "LRAA_chunk_scatter.wdl::process_chunk",
         "LRAA_runner.wdl::LRAA_runner_task",
-        "LRAA_quant_by_cluster.wdl::emit_shared_chunk_plan",
     }, sorted(found)
 
 
@@ -808,7 +807,6 @@ def test_the_3prime_carrier_set_is_what_we_think_it_is():
         # entry points -- launchable, so each must expose the knob
         "LRAA.wdl",
         "LRAA-singlecell.wdl",
-        "LRAA_quant_by_cluster.wdl",
         # delivery -- where it becomes a command line
         "LRAA_runner.wdl",
         "LRAA_chunk_scatter.wdl",

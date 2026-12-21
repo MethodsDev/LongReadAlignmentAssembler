@@ -168,14 +168,14 @@ def _extract_one_contig(bam_path, chrom, out_path, threads, chrom_lengths, mappe
     start_time = time.time()
     try:
         # --no-PG: this writes one output BAM per chromosome, and samtools appends one
-        # @PG record per existing chain tip on every write. With the shared
-        # bam_for_sg's 2,727,296-record header that added ~302,848 records here.
+        # @PG record per existing chain tip on every write. On a 2,727,296-record
+        # header that added ~302,848 records here.
         # `samtools view -b` also copies the source header into every output, so each
         # per-chromosome BAM inherited that whole chain -- ~1.1 GiB as uncompressed SAM
-        # header TEXT, far smaller on disk once BGZF-compressed, but replicated 25
-        # times per cluster: a chrY.bam holding only 26,725 alignments measured 87.9 MB
-        # on disk, and across the 325 per-chromosome SG outputs roughly 27 GB of the
-        # 44 GB total was duplicated header rather than alignment data.
+        # header TEXT, far smaller on disk once BGZF-compressed, but replicated once
+        # per chromosome: a chrY.bam holding only 26,725 alignments measured 87.9 MB
+        # on disk, and across 325 per-chromosome outputs roughly 27 GB of the 44 GB
+        # total was duplicated header rather than alignment data.
         pysam.view(
             "--no-PG",
             "-@",
@@ -221,10 +221,8 @@ def _plan_bam_partition(
     are written HERE, because they cost nothing and leaving them in the work list would
     make a worker slot wait on a file write. What comes back is only real extraction.
 
-    A planner rather than an executor so both bam kinds can be flattened into ONE pool.
-    Giving each kind its own pool of N cannot honour a budget of N: floor division
-    strands capacity at odd budgets, and a floor of 1 per kind runs 2 concurrent
-    samtools when the budget says 1.
+    A planner rather than an executor so the extractions run in ONE pool whose size is
+    exactly the number of concurrent samtools processes.
     """
 
     _clean_output_dir(out_dir)
@@ -401,12 +399,10 @@ def _cgroup_cpu_quota(root: str = "/sys/fs/cgroup") -> Optional[int]:
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Partition BAM/FASTA/GTF by chromosome")
     parser.add_argument("--input-bam", dest="input_bam", type=str, default=None)
-    parser.add_argument("--bam-for-sg", dest="bam_for_sg", type=str, default=None)
     parser.add_argument("--genome-fasta", dest="genome_fasta", type=str, default=None)
     parser.add_argument("--annot-gtf", dest="annot_gtf", type=str, default=None)
     parser.add_argument("--chromosomes", nargs="*", help="Ordered chromosome list", default=None)
     parser.add_argument("--bam-out-dir", default="split_bams")
-    parser.add_argument("--bam-for-sg-out-dir", dest="bam_for_sg_out_dir", default="split_bams_for_sg")
     parser.add_argument("--fasta-out-dir", default="split_fastas")
     parser.add_argument("--gtf-out-dir", default="split_gtfs")
     parser.add_argument(
@@ -416,7 +412,7 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Threads to use for samtools view (default pulls from PARTITION_SAMTOOLS_THREADS or 1)",
     )
     # The contig loop in _partition_bam is the whole cost of this script: FASTA and
-    # GTF finish in seconds and bam_for_sg is often absent, so the four-way job pool
+    # GTF finish in seconds, so the job pool
     # is one serial pass over the largest bam in the pipeline. MEASURED on a 188 GB
     # library (1.51 B mapped reads, 25 contigs) on a 28-core host: 27 minutes and
     # still running with ONE core busy, on track to exceed an hour before a single
@@ -460,7 +456,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = _parse_args(argv)
 
     input_bam = _normalize_path(args.input_bam)
-    bam_for_sg = _normalize_path(args.bam_for_sg)
     genome_fasta = _normalize_path(args.genome_fasta)
     annot_gtf = _normalize_path(args.annot_gtf)
 
@@ -544,26 +539,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 binding_grant,
             )
 
-    # Both bam kinds flattened into ONE work list and ONE pool, so `num_workers` is
-    # the exact count of concurrent samtools processes -- not a per-kind figure that
-    # doubles when bam_for_sg exists, and not a floor division that strands capacity
-    # at odd budgets or runs 2 when the budget says 1.
+    # ONE work list and ONE pool, so `num_workers` is the exact count of concurrent
+    # samtools processes.
     bam_work = []
     # threads_each, not args.samtools_threads: the value resolved against the grant
     # above is the one each unit must carry into its samtools invocation.
     bam_work += _plan_bam_partition(
         input_bam, chromosomes, args.bam_out_dir, "BAM", threads_each
     )
-    bam_work += _plan_bam_partition(
-        bam_for_sg, chromosomes, args.bam_for_sg_out_dir, "BAM_FOR_SG", threads_each
-    )
 
-    # Longest first, ACROSS both kinds, by the mapped count already read from each
-    # index. Callers pass main_chromosomes read-count descending, which orders each
-    # kind correctly on its own -- but concatenating them puts every splice-graph
-    # contig behind every primary one, so the largest SG contig would start only after
-    # the whole primary bam finished and would then run alone at the tail. Sorting the
-    # flattened list is what actually makes the pool's last job a small one.
+    # Longest first, by the mapped count already read from each index, so the pool's
+    # last job is a small one rather than a large contig running alone at the tail.
     bam_work.sort(key=lambda unit: unit[5], reverse=True)
 
     # THREE caps on the POOL, because no one of them is sufficient. The grant numbers
@@ -621,7 +607,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
 
     LOGGER.info(
-        "partition: %d contig extraction(s) across both bam kind(s), %d at a time, "
+        "partition: %d contig extraction(s), %d at a time, "
         "%d additional samtools thread(s) each -> up to %d runnable thread(s) for the "
         "bam work plus 2 for FASTA/GTF, against %d visible core(s)",
         len(bam_work),

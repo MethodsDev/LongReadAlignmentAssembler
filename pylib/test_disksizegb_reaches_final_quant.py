@@ -11,17 +11,14 @@ time ("UnusedDeclaration, nothing references Int diskSizeGB") and it stayed.
 
 `UnusedDeclaration` only catches the FIRST hop, though. Once a value is bound
 once, miniwdl is satisfied, and a mid-chain workflow that forwards it to some
-calls but not others -- LRAA_quant_by_cluster.wdl's final quant was exactly
-that -- is silent again. So the assertion here is the whole path, hop by hop,
+calls but not others -- the former LRAA_quant_by_cluster.wdl's final quant was
+exactly that -- is silent again. So the assertion here is the whole path, hop by hop,
 ending at the runtime attribute that actually spends the number:
 
     LRAA_singlecell_wf                   (deprecated single-cell wrapper)
       -> LRAA_wf
         -> LRAA_runner
           -> LRAA_runner_task            disks: "local-disk ~{diskSizeGB} HDD"
-
-    LRAA_quant_by_cluster                (standalone per-cluster quant workflow)
-      -> LRAA_wf                         (per cluster)
 
 Each hop must bind `diskSizeGB` to a plain reference to the caller's own
 same-named input. Anything else -- dropped, renamed, or hard-coded to a literal
@@ -43,7 +40,6 @@ WDL_DIR = REPO / "WDL"
 # the next entry's document.
 HOPS = [
     ("LRAA-singlecell.wdl", "LRAA_sc"),
-    ("LRAA_quant_by_cluster.wdl", "LRAA_quant_cluster"),
     # LRAA.wdl reaches the runner two ways -- chromosome-sharded and direct --
     # and a run takes exactly one of them, so both have to carry the value.
     ("LRAA.wdl", "LRAA_scatter"),
@@ -112,7 +108,7 @@ def test_chain_defaults_agree():
     """
 
     seen = {}
-    for rel in ["LRAA.wdl", "LRAA-singlecell.wdl", "LRAA_quant_by_cluster.wdl"]:
+    for rel in ["LRAA.wdl", "LRAA-singlecell.wdl"]:
         workflow = _load(rel).workflow
         decl = next((d for d in workflow.inputs or [] if d.name == RESOURCE), None)
         assert decl is not None, f"{rel} declares no {RESOURCE}"

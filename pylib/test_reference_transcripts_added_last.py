@@ -67,16 +67,13 @@ _EXPECTED_TAIL = {
         "quant_mode",
         "reference_transcripts",
     ),
-    # bam_file_for_priors is the pass-1 theta bam: in cluster-guided single-cell
-    # the splice graph comes from the shared sg bam while priors must come from
-    # this cluster's own reads. Appended, never inserted. keep_boundary_annotations_for
-    # (the final quant leaves the reported models' TSS / PolyA claims as assembled) is
-    # appended after it, likewise keyword-only in practice. gene_body_fh (config
+    # keep_boundary_annotations_for (the final quant leaves the reported models'
+    # TSS / PolyA claims as assembled) is appended after reference_transcripts,
+    # keyword-only in practice. gene_body_fh (config
     # gene_body_counts: the gene-body sidecar handle) follows, then
     # gene_body_index_transcripts (the discovery call's reported models).
     "run_quant_only": (
         "reference_transcripts",
-        "bam_file_for_priors",
         "keep_boundary_annotations_for",
         "gene_body_fh",
         "gene_body_index_transcripts",
