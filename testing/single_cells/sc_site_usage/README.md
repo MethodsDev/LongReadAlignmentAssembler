@@ -60,7 +60,7 @@ full data set). Everything is restricted to the seven genes' spans +/- 1 kb.
 | `reads.bam` | aligned reads (minimap2 splice:hq) with `CB` cell barcodes; primary alignments, base qualities and unused tags dropped |
 | `cell_clusters.tsv` | cell barcode -> Seurat cluster (labels may also be names; `make test_string_labels`) |
 | `cluster_cell_types.tsv` | cluster -> majority cell type (figure labels only) |
-| `sites.TSS.bed`, `sites.PolyA.bed` | LRAA's integrated TSS / PolyA site beds from a run predating `--pooled_gtf` in the merge (cluster-guided sites, plus initial-run sites farther than 50 nt from every cluster-guided site; `util/integrate_TSS_PolyA_sites.py`). Newer runs' final beds already include those sites |
+| `sites.TSS.bed`, `sites.PolyA.bed` | LRAA's integrated TSS / PolyA site beds from a run predating `--pooled_gtf` in the merge (cluster-guided sites, plus initial-run sites farther than 50 nt from every cluster-guided site; `util/integrate_TSS_PolyA_sites.py`). LRAA's own beds (`tssBed` / `polyaBed`) hold one site set and need no integration |
 | `models.gtf` | LRAA isoform models, transcript ids prefixed with the gene symbol (`SYMBOL^t:<chrom>:<strand>:comp-<n>:iso-<m>`) |
 | `gene_trans_map.tsv` | LRAA transcript id -> symbol-prefixed gene / transcript ids |
 | `cluster_quant.tar.gz` | per-cluster `quant.expr` (for unique full-splice-match read counts per isoform) |
@@ -73,8 +73,8 @@ Each step is a Makefile target; the scripts live in `util/sc/site_usage/` unless
 ### 1. Site table (`prep_site_table.py`)
 
 Reads the TSS and PolyA site beds and assigns each site to a gene: through the gene
-symbols of the isoforms carrying it (cluster-guided sites), else -- for sites whose
-isoforms aren't in the gene map (basic sites) -- the symbol whose transcript span covers
+symbols of the isoforms carrying it, else -- for sites whose isoforms aren't in the gene
+map (the integrated beds' basic sites) -- the symbol whose transcript span covers
 it on its strand. A site assigned to more than one symbol (read-through or cis-fusion
 models), to an unnamed LRAA gene only, or to none is kept, so that its reads are not
 counted toward a neighbouring site, but is left out of the test (`competing = False`).
@@ -229,7 +229,8 @@ expressed of them; for pairs the reads left `unresolved` or `unspliced_site`, th
 from those two isoforms' intron chains. Here every pair is decided by its reads, so the
 final classes equal step 6's; the unit tests (`util/sc/site_usage/test_differential_usage_inputs.py`)
 cover the isoform-based classes. The test has no pooled quantification, so it sums the
-per-cluster ones (`--cluster_quant_tar`); with workflow outputs use `--quant final_quant_expr`.
+per-cluster ones (`--cluster_quant_tar`); with workflow outputs use `--quant` with
+`mergedQuantExpr` (`final_quant_expr` of a former cluster-guided run).
 
 Output: `test.dexseq.site_pairs.splicing.final.tsv` and `test.dexseq.{TSS,PolyA}.events.isoforms.tsv`.
 

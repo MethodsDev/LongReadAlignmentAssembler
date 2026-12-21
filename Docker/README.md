@@ -45,13 +45,12 @@ each image, which is the price of the arrangement.
 
 ## Which image a task runs on
 
-Sorted by what each task's `command` block actually executes. Of the 27 tasks
-in `WDL/`, 18 run on core, 8 on sc, 1 on orf.
+Sorted by what each task's `command` block actually executes.
 
 | image | tasks |
 |---|---|
-| core | `LRAA_runner_task`; the five tasks in `LRAA.wdl` (`merge_GTFs`, `mergeQuantResults`, `mergeReadAssignmentSummaries`, `count_bam`, `filterBamToSecondaryRescue`); `partition_by_chromosome_task`; `normalize_bam_by_strand`; `partition_bam_by_cell_cluster`; `run_gffcompare`; `incorporate_gene_symbols_sc`; `merge_bams`; `validate_pre_normalized_inputs`; the tar, merge and pseudobulk tasks in `LRAA-cell_cluster_guided.wdl` |
-| sc | `run_seurat_from_gene_sparseM`; `run_filter_good_cells`; `sc_build_sparse_matrices`; `sc_build_sparse_matrices_from_tracking`; `LRAA_sqanti_like_reads_eval_task`; the two `summarize_mult_samples` tasks; `RunSaturation` |
+| core | `LRAA_runner_task`; the five tasks in `LRAA.wdl` (`merge_GTFs`, `mergeQuantResults`, `mergeReadAssignmentSummaries`, `count_bam`, `filterBamToSecondaryRescue`); `partition_by_chromosome_task`; `normalize_bam_by_strand`; `partition_bam_by_cell_cluster`; `run_gffcompare`; `incorporate_gene_symbols_sc`; `merge_bams`; `validate_pre_normalized_inputs`; `lraa_merge_gtf_task`; the tar, pseudobulk-split, pseudobulk-matrix, read-summary and rDNA-mask tasks in `subwdls/LRAA_singlecell_tasks.wdl` |
+| sc | `run_seurat_from_gene_sparseM`; `run_filter_good_cells`; `sc_build_sparse_matrices_from_tracking`; `sc_build_shard_sparse`; `merge_sc_shard_sparse`; `sc_build_gene_body_sparse`; `LRAA_sqanti_like_reads_eval_task`; the two `summarize_mult_samples` tasks; `RunSaturation` |
 | orf | `LRAA_ORF_prediction_task` |
 
 The core set is everything that runs LRAA, samtools, minimap2, gffcompare, perl
@@ -61,10 +60,10 @@ the two python helpers that import pandas and scipy
 `util/misc/read_FSM_and_identifiability_saturation_fit.py`).
 
 Workflows expose the choice through inputs. `docker` names the core image
-everywhere. `LRAA-singlecell.wdl` and `LRAA-cell_cluster_guided.wdl` also
-declare `docker_sc`, and the former passes its value into the latter so the
-nested single-cell task follows the caller rather than a default two levels
-down.
+everywhere. `LRAA.wdl` (used by its single-cell mode) and the deprecated
+`LRAA-singlecell.wdl` wrapper also declare `docker_sc`, and the wrapper passes
+its value into `LRAA.wdl` so the nested single-cell tasks follow the caller
+rather than a default a level down.
 
 `LRAA-ORF-prediction.wdl` names the orf image, under the same `docker` input.
 A workflow with two image inputs needs both set to override it: an unset one

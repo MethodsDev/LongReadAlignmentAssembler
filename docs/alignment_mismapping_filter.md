@@ -130,8 +130,8 @@ Toggle with the workflow input `filter_mismappings` (default true).
 Models on `--oversimplify` contigs (e.g. chrM) are carried forward from the
 reference whatever the reads did, so the filter never removes them. Before this
 exemption the filter's coverage dependence made sparsely and densely covered
-cluster-guided inputs lose different chrM models, and the final merge of the
-cluster-guided single-cell pipeline refused the disagreeing record sets. The
+inputs of a merge lose different chrM models (the per-cluster runs of the former
+cluster-guided single-cell pipeline), and the merge refused the disagreeing record sets. The
 standalone util and the WDL task take `--oversimplify` / `oversimplify` for this.
 
 ## Configuration (`pylib/LRAA_Globals.py`)

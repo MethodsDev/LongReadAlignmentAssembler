@@ -227,8 +227,8 @@ Notable keys include:
 - Monoexonic isoform confidence, single-cell only: `min_monoexonic_supporting_cells` requires a
   novel single-exon model to be seen in that many distinct cells; reference-matching monoexonic
   models are exempt and bulk data is unaffected. The roster of real cells comes from
-  `--cell_list` (per-cluster in cluster-guided runs), so empty droplets and ambient barcodes do
-  not count. `0` disables.
+  `--cell_list` when given, so empty droplets and ambient barcodes do not count (without it,
+  every barcode in the BAM counts). `0` disables.
 - Transcriptome rescue: `rescue_unassigned_reads_via_transcriptome_alignment`,
   `rescue_unassigned_min_aligned_read_frac`, `rescue_unassigned_min_per_id`.
 - Parallelism: `CPU`, `min_mpgn_component_size_for_spawn`.

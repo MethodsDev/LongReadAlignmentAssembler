@@ -46,7 +46,7 @@ Research* 22:2008, doi:10.1101/gr.133744.111. stageR: Van den Berge et al. 2017,
 ## Pipeline at a glance
 
 ```
- LRAA's final site beds (sc_merged: cluster-guided runs merged with the initial pooled run)
+ LRAA's site beds (tssBed / polyaBed of the single-cell run)
         ▼
  1. prep_site_table.py                 sites -> genes, testable or not
         ▼
@@ -76,18 +76,18 @@ All computation runs in the Makefile (`make`); the notebook only reads results a
 
 ## Site beds
 
-The inputs are the final TSS and PolyA beds of the cluster-guided single-cell run
-(`final_TSS_bed`, `final_PolyA_bed`: `<sample>.LRAA.sc_merged.{TSS,PolyA}.bed`). Since
-LRAA v0.45.0 the cross-cluster merge takes the initial pooled run's models as
-`--pooled_gtf`, so these beds already hold the initial run's sites, and they are used as
-LRAA wrote them.
+The inputs are the TSS and PolyA beds of the single-cell run (`LRAA.wdl` with
+`single_cell = true`: `tssBed`, `polyaBed`, `<sample>.LRAA.<mode>.{TSS,PolyA}.bed`), used as
+LRAA wrote them. Runs of the former cluster-guided workflow (LRAA v0.45.0 to v0.54.0) work
+the same way with their `final_TSS_bed` / `final_PolyA_bed`
+(`<sample>.LRAA.sc_merged.{TSS,PolyA}.bed`), which already held the initial pooled run's sites.
 
 ### Older runs only: one site collection (`util/integrate_TSS_PolyA_sites.py`)
 
-Runs made before v0.45.0 report the sites twice, and their two bed sets were merged as
-described here. LRAA-singlecell.wdl no longer runs this step.
+Cluster-guided runs made before v0.45.0 report the sites twice, and their two bed sets were
+merged as described here. No workflow runs this step.
 
-The single-cell workflow reports sites twice: from the initial whole-sample run (the
+Those runs report sites twice: from the initial whole-sample run (the
 "basic" catalog) and from the cluster-guided run (per-cluster runs, merged). Every
 cluster-guided site is kept; a basic site is added only if it lies **more than 50 nt**
 (`max_dist_between_alt_{TSS,polyA}_sites`) from every cluster-guided site of the same kind
@@ -105,15 +105,15 @@ columns plus `source` = cluster_guided | basic). PBMC: 24,828 TSS and 57,589 Pol
 
 ## Step 1. Site table (`prep_site_table.py`)
 
-**Inputs:** the final (sc_merged) site beds; LRAA's final gtf with gene symbols in the
+**Inputs:** the site beds; LRAA's gtf with gene symbols in the
 transcript ids (`SYMBOL^t:<chrom>:<strand>:comp-<n>:iso-<m>`); the gene / transcript id map
 (`gene_transcript_splicehashcode.withGeneSymbols.tsv`).
 
 **What it does, per site:**
 
-- **Gene assignment:** the gene symbols of the isoforms carrying the site (cluster-guided
-  sites); for basic sites, whose transcript ids refer to the initial catalog, the gene
-  whose transcript span covers the site on its strand. A cluster-guided site carried only
+- **Gene assignment:** the gene symbols of the isoforms carrying the site; for sites whose
+  transcript ids refer to another catalog (the `basic` rows of an integrated bed, above), the
+  gene whose transcript span covers the site on its strand. A site carried only
   by models of an unnamed LRAA gene (no symbol) is excluded (`unnamed_gene`) rather than
   given to a named gene covering it: LRAA put it in a different gene (e.g. a novel 2-exon
   gene's TSS at chr3:122,730,212, outside HSPBAP1, used to become HSPBAP1's second TSS).
@@ -443,8 +443,8 @@ where the reads could not decide it.
 **The isoform at a site:** of the isoforms carrying the site, the gene's own (those whose
 gtf transcript id carries the gene's symbol; every carrier if none does, since a site can
 also be carried by a neighbouring gene's model in the same LRAA component), the most
-expressed: most reads in the run's pooled final quantification (`--quant`, the workflow's
-`final_quant_expr`; or the per-cluster quantifications summed, `--cluster_quant_tar`).
+expressed: most reads in the run's pooled quantification (`--quant`, the workflow's
+`mergedQuantExpr`; or the per-cluster quantifications summed, `--cluster_quant_tar`).
 
 **Undecided pairs** (`unresolved`, `unspliced_site`): the two sites' isoforms' intron
 chains are compared:

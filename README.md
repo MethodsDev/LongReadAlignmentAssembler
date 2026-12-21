@@ -19,6 +19,15 @@ Development builds are never published under `:latest`; they are tagged
 [Docker/README.md](Docker/README.md) for the full tag policy and the build
 scripts that enforce it.
 
+## Single-cell data
+
+`WDL/LRAA.wdl` with `single_cell = true` runs LRAA once over a single-cell library, builds the
+cell-by-gene / isoform / splice-pattern matrices, clusters the cells (Seurat, or your own
+clusters) and splits the quantification into per-cluster pseudobulk. See
+[WDL/README.singlecell.md](WDL/README.singlecell.md). Cluster-guided isoform discovery
+(`LRAA-cell_cluster_guided.wdl`) was removed after v0.54.0; `WDL/LRAA-singlecell.wdl` remains
+for one release as a wrapper.
+
 ## Fragmented and preassembled inputs
 
 `--pasa_mode` chains fragmented transcript alignments (ESTs, partial cDNAs,

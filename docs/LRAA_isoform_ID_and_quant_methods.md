@@ -290,8 +290,8 @@ longer yield a single long monoexonic model. In single-cell data a third criteri
 monoexonic models that do not contain a reference model: they must be supported by at least
 `min_monoexonic_supporting_cells` distinct cells. Reads drawn entirely from one cell describe a
 single amplification event rather than a transcript the population expresses. The cells counted
-are those given by `--cell_list`, which in cluster-guided analysis is the cluster's own barcode
-list written by the BAM partitioner; barcodes outside it are empty droplets or ambient signal,
+are those given by `--cell_list` (e.g. the called cells, or one cluster's barcodes as written by
+`util/sc/partition_bam_by_cell_cluster.py`); barcodes outside it are empty droplets or ambient signal,
 and ambient RNA spread across many droplets would otherwise imitate prevalence. The bar is an
 absolute cell count rather than a fraction of the cells present, because a fraction makes the
 same model pass in a small cluster and fail in a large one. Monoexonic models containing a
@@ -358,13 +358,13 @@ above, is decided by the reference structure itself rather than by where a model
   `--config_update` to restore the v0.49.0 rule). De novo runs have no reference chains, so
   nothing there is kept by either rule.
 
-The guide can itself be an LRAA GTF (in single-cell cluster-guided runs each cluster is guided
-by the pooled initial GTF). An LRAA model is built from reads, not annotated, so it stands for a
+The guide can itself be an LRAA GTF (e.g. a run over part of a library guided by the whole
+library's GTF). An LRAA model is built from reads, not annotated, so it stands for a
 reference transcript only when the run that wrote it said so: GTF rows whose column 2 is `LRAA`
 contribute as reference chains only when flagged `ref_splice_pattern "True"` (single-exon rows:
-`ref_supported "True"`), and their `ref_FSM_reads` counts (pooled reads) are used in place of a
-scan of the cluster's own BAM. A novel model of the initial run is therefore novel in the
-cluster runs too, and faces the novel-isoform read requirements there. An LRAA GTF without these
+`ref_supported "True"`), and their `ref_FSM_reads` counts (the guiding run's reads) are used in
+place of a scan of the run's own BAM. A novel model of the guiding run is therefore novel in the
+guided run too, and faces the novel-isoform read requirements there. An LRAA GTF without these
 attributes (written before v0.50.0) is refused as a guide by discovery runs (at startup, before
 any work begins) and by `merge_LRAA_GTFs.py`; quantification-only runs accept any GTF. To use such a GTF anyway, set
 `allow_unflagged_LRAA_guide` to true (via `--config_update`), which treats all of its models as

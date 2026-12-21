@@ -48,7 +48,7 @@ Batch refuses the job:
 No container image found in either 'container' or 'docker' runtime attributes.
 ```
 
-This is not hypothetical. `require_annot_gtf` in `LRAA-cell_cluster_guided.wdl`
+This is not hypothetical. `require_annot_gtf` in the former `LRAA-cell_cluster_guided.wdl`
 shipped with `cpu`, `memory` and `disks` and no `docker`. It passed
 `miniwdl check`, passed a full `make test_wdls`, passed three complete `by_chunk`
 single-cell smoke runs, and then failed a real Terra submission. It was reachable

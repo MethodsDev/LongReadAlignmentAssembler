@@ -21,18 +21,18 @@ Unspliced (single-exon) splice patterns are not tested. A feature carried by iso
 
 ## Inputs
 
-All inputs come from one run of the cluster-guided single-cell workflow ([LRAA-singlecell.wdl](../WDL/LRAA-singlecell.wdl) with `single_cell_pipe_mode` set to `cluster-guided`) with gene symbols added. The paper used the reference-guided run. Use LRAA v0.51.0 or later for the run: from v0.51.0 the final quantification is one pooled EM over all cells, so cells of different clusters (and pseudo-replicates of one cluster) don't each get a cluster-specific prior.
+All inputs come from one single-cell run of [LRAA.wdl](../WDL/LRAA.wdl) (`single_cell = true`, see [README.singlecell.md](../WDL/README.singlecell.md)) with gene symbols added (`ref_annot_gtf_source_gene_symbols`) and cell clusters (Seurat's or your own). Its quantification is one pooled EM over all cells, so cells of different clusters (and pseudo-replicates of one cluster) don't each get a cluster-specific prior. Runs of the former cluster-guided workflow (LRAA v0.54.0 and earlier) work too: their outputs are named `final_*` (`final_quant_expr`, `final_cluster_exprs_tar`, `final_tracking`, `final_TSS_bed`, ...).
 
 | variable below | workflow output | what it is |
 |---|---|---|
 | `GTF` | `incl_gene_symbols_updated_gtf` (`<sample>.withGeneSymbols.gtf`) | final isoform models, transcript ids prefixed with the gene symbol (`SYMBOL^t:...`) |
 | `TX_MAP` | `incl_gene_symbols_updated_id_mappings` (`<sample>.gene_transcript_splicehashcode.withGeneSymbols.tsv`) | transcript id to symbol-prefixed gene, transcript and splice-pattern ids, and exon count |
 | `SP_TGZ` | `incl_gene_symbols_splice_pattern_sparse_tar_gz` | cells x splice patterns sparse matrix |
-| `SP_GTF` | `final_splice_pattern_collapsed_gtf` | the final models collapsed by splice pattern: each pattern's main TSS and PolyA site (patterns named by their hash; the matrix's `SYMBOL^hash` ids are matched to them) |
-| `TSS_BED`, `POLYA_BED` | `final_TSS_bed`, `final_PolyA_bed` (`<sample>.LRAA.sc_merged.{TSS,PolyA}.bed`) | LRAA's final TSS and PolyA sites, which include the pooled (initial) run's sites |
-| `QUANT` | `final_quant_expr` | the final pooled quantification: each isoform's reads and intron chain |
-| `QUANT_TAR` | `final_cluster_exprs_tar` (`<sample>.LRAA.final.cluster_quant.EXPRs.tar.gz`) | one `quant.expr` per cluster, for unique full-length (FSM) read counts per isoform |
-| `TRACKING` | `final_tracking` | read-to-isoform assignments; only for the optional read-track step |
+| `SP_GTF` | `splicePatternCollapsedGTF` | the models collapsed by splice pattern: each pattern's main TSS and PolyA site (patterns named by their hash; the matrix's `SYMBOL^hash` ids are matched to them) |
+| `TSS_BED`, `POLYA_BED` | `tssBed`, `polyaBed` (`<sample>.LRAA.<mode>.{TSS,PolyA}.bed`) | LRAA's TSS and PolyA sites |
+| `QUANT` | `mergedQuantExpr` | the pooled quantification: each isoform's reads and intron chain |
+| `QUANT_TAR` | `sc_cluster_exprs_tar` (`<sample>.LRAA.cluster_quant.EXPRs.tar.gz`) | one `quant.expr` per cluster, for unique full-length (FSM) read counts per isoform |
+| `TRACKING` | `mergedQuantTracking` | read-to-isoform assignments; only for the optional read-track step |
 | `BAM` | your input | the minimap2 alignments given to LRAA, indexed, with the cell barcode in the `CB` tag |
 | `CLUSTERS` | `seurat_cluster_assignments`, or your own | cell barcode and cluster, tab-separated: the cluster file given to the workflow |
 | `GENOME` | your input | the genome fasta given to LRAA, indexed (`.fai`) |
@@ -48,9 +48,9 @@ DEXSeq statistics depend slightly on sample order, which follows the sorted clus
     AAACACCTGCTTCCAC        0
     AAACACCTGGAGGAGG        5
 
-The final sparse matrices also hold barcodes that are in no cluster. The scripts keep only the barcodes in the cluster file.
+The sparse matrices also hold barcodes that are in no cluster. The scripts keep only the barcodes in the cluster file.
 
-**The rDNA mask.** LRAA discards reads that overlap copies of the rDNA repeat in the genome. It finds them by aligning an rDNA repeat unit to the genome (the human unit is bundled with LRAA). The single-cell workflow (LRAA v0.54.0 or later) writes the whole-genome mask, built with LRAA's default settings, as its `rdna_mask_bed` output.
+**The rDNA mask.** LRAA discards reads that overlap copies of the rDNA repeat in the genome. It finds them by aligning an rDNA repeat unit to the genome (the human unit is bundled with LRAA). The single-cell workflow writes the whole-genome mask, built with LRAA's default settings, as its `rdna_mask_bed` output.
 
 ## Running it
 
@@ -65,12 +65,12 @@ CPU=8
 GTF=sample.withGeneSymbols.gtf
 TX_MAP=sample.gene_transcript_splicehashcode.withGeneSymbols.tsv
 SP_TGZ=sample.withGeneSymbols.splice_pattern-sparseM.tar.gz
-SP_GTF=sample.LRAA.splice_pattern_collapsed.gtf
-TSS_BED=sample.LRAA.sc_merged.TSS.bed
-POLYA_BED=sample.LRAA.sc_merged.PolyA.bed
-QUANT=sample.LRAA.final.quant.expr
-QUANT_TAR=sample.LRAA.final.cluster_quant.EXPRs.tar.gz
-TRACKING=sample.LRAA.final.quant.tracking.gz
+SP_GTF=sample.LRAA.ref-guided.splice_pattern_collapsed.gtf
+TSS_BED=sample.LRAA.ref-guided.TSS.bed
+POLYA_BED=sample.LRAA.ref-guided.PolyA.bed
+QUANT=sample.LRAA.ref-guided.quant.expr
+QUANT_TAR=sample.LRAA.cluster_quant.EXPRs.tar.gz
+TRACKING=sample.LRAA.ref-guided.quant.tracking.gz
 BAM=aligned.sorted.bam
 CLUSTERS=cell_clusters.tsv
 GENOME=genome.fa
@@ -189,7 +189,7 @@ The figures are drawn in R with `util/sc/notebook_templates/site_usage_funcs.R`;
 mkdir -p sp_matrix && tar xzf $SP_TGZ -C sp_matrix --strip-components 1
 ```
 
-The collapsed GTF (`SP_GTF`) gives each pattern's main TSS and PolyA site. The workflow's `final_splice_pattern_collapsed_gtf` names patterns by their hash, the matrix by `SYMBOL^hash`; the count step matches the two. A GTF collapsed from the gene-symbol GTF (`util/collapse_LRAA_GTF_by_splice_pattern.py --gtf $GTF`), as the paper used, works too.
+The collapsed GTF (`SP_GTF`) gives each pattern's main TSS and PolyA site. The workflow's `splicePatternCollapsedGTF` names patterns by their hash, the matrix by `SYMBOL^hash`; the count step matches the two. A GTF collapsed from the gene-symbol GTF (`util/collapse_LRAA_GTF_by_splice_pattern.py --gtf $GTF`), as the paper used, works too.
 
 **2. Per-cell counts per splice pattern, DEXSeq, events:**
 

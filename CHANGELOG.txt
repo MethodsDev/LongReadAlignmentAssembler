@@ -1,3 +1,54 @@
+Unreleased (next version after v0.54.0; no version number yet)
+
+Single-cell workflow change. Pooled (bulk and single-cell) LRAA outputs are unchanged; the
+cluster-guided single-cell outputs are gone.
+
+- Cluster-guided isoform discovery is removed: WDL/LRAA-cell_cluster_guided.wdl, the
+  single_cell_pipe_mode = "cluster-guided" mode of LRAA-singlecell.wdl and its Dockstore entry.
+  Use LRAA v0.54.0 to reproduce an earlier cluster-guided result.
+- Single-cell mode is part of WDL/LRAA.wdl: set single_cell = true. One LRAA run over the whole
+  library (de novo, ref-guided with annot_gtf, or quant_only), then the cell-by-gene, isoform and
+  splice-pattern matrices; with sc_nucseq, gene-body counts and the gene_full / spliced /
+  unspliced / ambiguous matrices; then, optionally, cell clusters: Seurat by default (after the
+  emptyDrops cell filter), or your own table (cell_clusters_tsv, which skips the filter and
+  Seurat), or none (sc_cluster_cells = false). With clusters, each cluster's pseudobulk quant is
+  the pooled quant split by the cluster of each read's cell barcode (sc_cluster_exprs_tar,
+  sc_cluster_read_partition, cluster_*_matrix); there is no second quantification. Gene symbols
+  (ref_annot_gtf_source_gene_symbols) and the rDNA mask bed as before. New LRAA_wf inputs:
+  single_cell, sc_nucseq and its min_features_nucseq* knobs, sc_cluster_cells,
+  cell_clusters_tsv, enable_filter_good_cells, fdr_threshold, lower_threshold, filter_seed, the
+  Seurat inputs (min_cells, min_features, percent_mt_max, mt_pattern, npcs, resolution,
+  n_variable_features, seed), ref_annot_gtf_source_gene_symbols, emit_rdna_mask_bed,
+  sc_sparse_from_shards, sparseMatrixCsvEngine, sparseMatrixGzipLevel,
+  memoryGBbuildSparseMatrices, memoryGBFilterCells, memoryGBSeurat. The pooled outputs keep
+  LRAA_wf's names (mergedGTF, mergedQuantExpr, mergedQuantTracking, ...); the single-cell
+  outputs are new optional outputs (sc_*, seurat_*, sc_cluster_*, cluster_*_matrix,
+  incl_gene_symbols_*, rdna_mask_bed).
+- The per-cluster pseudobulk leaves out the isoforms the alignment-mismapping filter removed
+  (tracking_to_cluster_pseudobulk_exprs.py --exclude_transcripts, given the filter log). The cell
+  matrices still include them, as in v0.54.0.
+- WDL/LRAA-singlecell.wdl stays for one release as a deprecated wrapper over LRAA.wdl with
+  single_cell = true. It takes the former inputs and writes the former init_* outputs (and
+  filtered_*, seurat_*, incl_gene_symbols_*, rdna_mask_bed). single_cell_pipe_mode =
+  "cluster-guided" and precomputed_init_gtf / precomputed_init_quant_tracking stop the run, with
+  a message, before any LRAA task. The inputs that only steered cluster-guided discovery
+  (cluster_config_update_json, merge_config_update_json, min_cells_for_cluster_discovery,
+  min_fraction_cells_cluster_guided, cluster_partition_workers, scattering_per_cluster,
+  scattering_final_quant, cpu_chunk_plan, memoryGB_chunk_plan, memoryGBmergeGTFs,
+  memoryGBquantFinal, memoryGBscSparseMatrices) are accepted and ignored. The final_* and
+  prelim_* outputs are gone; the pseudobulk is sc_cluster_exprs_tar, sc_cluster_read_partition and
+  cluster_*_matrix.
+- util/merge_LRAA_GTFs.py: --pooled_gtf is removed (it stops with a message; list the GTF under
+  --gtf). The merge treats every input alike. WDL/LRAA-merge_gtfs_from_sample_set.wdl has its own
+  merge task and writes <sample_set_id>.LRAA.merged.gtf (was .LRAA.sc_merged.gtf).
+- Removed workflow subfiles: subwdls/LRAA-filter_good_cells.wdl and
+  subwdls/LRAA-gene_sparseM_to_seurat_clusters.wdl (their tasks are in
+  subwdls/LRAA_singlecell_tasks.wdl). Terra configs: LRAA.singlecell.{ref_guided,de_novo,
+  quant_only}.config.json replace LRAA_singlecell.cluster_guided.*. Example inputs:
+  WDL/example_inputs/LRAA.singlecell.inputs.json.
+- The require_cap_for_new_TSS config key stays (default off); no workflow sets it any more.
+
+
 v0.54.0
 
 Changes that alter run outputs (isoform discovery, de novo and reference-guided). Quant-only

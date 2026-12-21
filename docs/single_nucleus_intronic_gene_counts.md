@@ -302,17 +302,15 @@ gene_id  read_name  frac_assigned  splice_class  source  n_genes  aligned_bp  ex
 
 ### Single-nucleus mode in the WDLs (`sc_nucseq`)
 
-`LRAA-singlecell.wdl` has `Boolean sc_nucseq = false`, never set from the data. When true:
+`LRAA.wdl` in single-cell mode (`single_cell = true`) has `Boolean sc_nucseq = false`, never
+set from the data (the deprecated `LRAA-singlecell.wdl` wrapper passes its own `sc_nucseq`
+through). When true:
 
-1. **Gene-body counts in both whole-library passes.** `LRAA_runner.wdl`,
-   `LRAA_chunk_scatter.wdl` and `LRAA.wdl` take `Boolean gene_body_counts`. The runner
-   task merges `"gene_body_counts": true` into its own config file (the chunk leaf into its
-   worker config), so the caller's `config_update_json` passes through untouched. The init
-   pass gets it from `sc_nucseq` in every mode (discovery via the hook above, quant-only
-   directly); the cluster-guided final quant gets it too; the per-cluster discovery runs
-   do not. `init_config_update_json` stays unset, so `reuse_init_as_final_quant` (quant-only
-   cluster-guided) still applies, and it hands the init pass's gene-body sidecar and
-   matrices down with the rest.
+1. **Gene-body counts in the LRAA run.** `LRAA_runner.wdl`, `LRAA_chunk_scatter.wdl` and
+   `LRAA.wdl` take `Boolean gene_body_counts`; `single_cell && sc_nucseq` turns it on. The
+   runner task merges `"gene_body_counts": true` into its own config file (the chunk leaf
+   into its worker config), so the caller's `config_update_json` passes through untouched.
+   It applies in every mode (discovery via the hook above, quant-only directly).
 2. **Merging the sidecar.** The runner emits `File? LRAA_gene_body_tracking`. `LRAA.wdl`
    concatenates the per-chromosome sidecars (`mergeGeneBodyTracking`,
    `util/misc/concat_gene_body_tracking.py`; it fails when a shard's is missing), the
@@ -325,14 +323,14 @@ gene_id  read_name  frac_assigned  splice_class  source  n_genes  aligned_bp  ex
    (`sc_sparse_from_shards`) or the library-wide build. Outputs: gene_full and S/U/A
    tarballs, and a per-barcode table (`gene_full`, `spliced`, `unspliced`, `ambiguous`,
    `n_genes_full`, `spliced_frac`, `unspliced_frac`).
-4. **Cell calling and clustering on gene_full.** `FilterGoodCells` takes
+4. **Cell calling and clustering on gene_full.** `run_filter_good_cells` takes
    `gene_full_sparse_tar_gz`: emptyDrops then runs on gene_full, and the standard gene,
    isoform and splice-pattern matrices are filtered to its cells
    (`filter_good_cells.R --gene_matrix_dir`). Seurat clusters the (filtered) gene_full
    with `min_features_nucseq` (1000) and `--nucseq`: variable genes are ranked within 10
    quantile bins of log10 gene span by the z-score of vst's standardized variance, as
    mean.var.plot z-scores dispersion within bins of mean. Spans come from the GTF the genes
-   were named from (`initial_annot_gtf` in quant-only, the init GTF in discovery) through
+   were named from (`annot_gtf` in quant-only, the run's GTF in discovery) through
    `util/sc/gtf_gene_spans.py`, which uses LRAA's `symbol^id` feature naming. The chosen
    genes and their bins are written out. With `sc_nucseq` off, the R scripts take their old
    path. Over called (filtered) nuclei the floor adapts (`--adaptive_min_features`): if
@@ -343,9 +341,8 @@ gene_id  read_name  frac_assigned  splice_class  source  n_genes  aligned_bp  ex
    since a quantile over empty droplets means nothing. When fewer cells than npcs + 1 pass
    anyway, the script puts them all in cluster 0 with NA UMAP coordinates and the workflow
    continues.
-5. **Final quant and symbols.** `LRAA-cell_cluster_guided.wdl` (`sc_nucseq` input) builds
-   the same matrices and table from the final quant. `Incorporate_gene_symbols.wdl` takes
-   the four gene-body matrices as optional inputs and names them like the gene matrix.
+5. **Symbols.** The gene-symbol step (`incorporate_gene_symbols_sc`) takes the four
+   gene-body matrices as optional inputs and names them like the gene matrix.
 
 ## 5. Prototype results (small data only, workstation, every LRAA run under a 20 GB memory cap)
 

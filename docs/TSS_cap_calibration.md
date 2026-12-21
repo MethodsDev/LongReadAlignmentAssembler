@@ -68,9 +68,10 @@ undetermined.
   (task `calibrate_TSS_cap_signature`, input `run_TSS_cap_calibration`, default true) and
   merges the result into every shard's `config_update_json`; skipped under `quant_only` or
   when the caller's config sets `TSS_cap_signature`. Outputs `capCalibrationJson` (the keys)
-  and `capCalibrationReport`. `LRAA-singlecell.wdl` hands the init run's calibration to every
-  per-cluster discovery run (`internal_cap_calibration_json`), so clusters inherit the
-  library's decision; it surfaces `cap_calibration_json` and `cap_calibration_report`.
+  and `capCalibrationReport`. A caller running LRAA_wf over parts of one library can hand one
+  run's calibration to the others (`internal_cap_calibration_json`), so they inherit the
+  library's decision. The `LRAA-singlecell.wdl` wrapper surfaces `cap_calibration_json` and
+  `cap_calibration_report`.
 
 Outputs, either way: `<prefix>.TSS_cap_calibration.json` (decision, config keys, statistics),
 `.hist.tsv` (per-peak capped-fraction histogram), `.svg` (its plot, no plotting library

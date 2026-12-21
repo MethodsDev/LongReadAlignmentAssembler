@@ -2,15 +2,15 @@
 
 """Build the TSS and PolyA site table for site-level usage testing.
 
-Starts from LRAA's TSS and PolyA site beds -- the cluster-guided run's sc_merged beds, which
-since LRAA v0.45.0 already hold the basic run's sites, or the integrated beds of
-integrate_TSS_PolyA_sites.py (an extra `source` column; sites without one are taken as
-cluster_guided) -- and, for each site:
+Starts from LRAA's TSS and PolyA site beds -- as LRAA wrote them (the single-cell run's
+tssBed / polyaBed, or a former cluster-guided run's sc_merged beds), or the integrated beds of
+integrate_TSS_PolyA_sites.py (an extra `source` column; sites without one get the label
+cluster_guided, which marks sites carried by the bed's own catalog) -- and, for each site:
 
   - assigns it to a gene: the gene symbols of the transcripts the bed names as
-    carrying the site (cluster-guided sites), or else -- only for sites whose
-    transcripts aren't in the map (basic sites) -- the symbols whose transcript
-    span covers the site on its strand. A cluster-guided site carried only by
+    carrying the site, or else -- only for sites whose transcripts aren't in the
+    map (an integrated bed's basic sites) -- the symbols whose transcript
+    span covers the site on its strand. A site carried only by
     models of an unnamed LRAA gene is excluded (unnamed_gene) rather than handed
     to a covering named gene: LRAA put it in a different gene. Sites assigned to
     more than one symbol (read-through / cis-fusion models) or to none are kept in
@@ -60,8 +60,8 @@ OUT_COLS = ["site_id", "kind", "chrom", "strand", "pos", "span_lo", "span_hi", "
 def main():
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--TSS_bed", required=True, help="LRAA TSS site bed (sc_merged, or integrated with a source column)")
-    parser.add_argument("--PolyA_bed", required=True, help="LRAA PolyA site bed (sc_merged, or integrated with a source column)")
+    parser.add_argument("--TSS_bed", required=True, help="LRAA TSS site bed (as LRAA wrote it, or integrated with a source column)")
+    parser.add_argument("--PolyA_bed", required=True, help="LRAA PolyA site bed (as LRAA wrote it, or integrated with a source column)")
     parser.add_argument("--gtf", required=True,
                         help="LRAA gtf with gene symbols prefixed to transcript ids (SYMBOL^t:...), for gene spans")
     parser.add_argument("--gene_trans_map", required=True,
@@ -110,9 +110,9 @@ def read_bed(filename, cols):
             continue
         f = line.rstrip("\n").split("\t")
         if len(f) == len(cols) - 1:
-            # an LRAA site bed without the integrated beds' source column: since v0.45.0 the
-            # cluster-guided (sc_merged) beds already hold the basic run's sites, each carried
-            # by models of the cluster-guided catalog
+            # an LRAA site bed without the integrated beds' source column: every site is
+            # carried by models of the bed's own catalog (labelled cluster_guided, the
+            # integrated beds' name for that)
             f.append("cluster_guided")
         if len(f) != len(cols):
             sys.exit(f"{filename}: expected {len(cols)} columns (or {len(cols) - 1} without source), "
