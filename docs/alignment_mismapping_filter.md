@@ -81,17 +81,55 @@ Two design points that make this both effective and safe:
 ## Why no requant
 
 The `<1%` gate guarantees what is removed is tiny (MEASURED: 0.0736% of reads on
-Sequin 2M). The filter therefore rewrites the quant.expr directly:
+Sequin 2M; 65,236 of 95.7 M tracking rows on PBMC v0.54.0 ref-guided). The filter
+therefore corrects the outputs directly instead of re-quantifying.
 
-- drop the removed rows,
-- renormalize surviving `TPM` to sum to 1e6,
-- recompute `isoform_fraction` and `unique_gene_read_fraction` ONLY for genes
-  that lost a member (unchanged genes keep their exact original values),
-- leave `RPM_total_reads` unchanged (its denominator is total sequenced reads).
+### Read tracking (`mismap_resplit_tracking`, default on)
 
-Dropping (rather than reassigning) the removed reads is the correct semantics:
-they are mismapping artifacts owed to no surviving model. A requant that
-reassigned them could misattribute artifact reads to a neighbor.
+When the run's read tracking is available (always in `LRAA`; in the WDL the task
+is given the merged tracking), it is corrected first
+(`pylib/MismapTrackingResplit.py`). A "read" is one `(mp_id, read_name)` pair, the
+unit both quant writers emit one read's rows for:
+
+- every row of a removed isoform is dropped;
+- a read that also has rows on surviving isoforms is **re-split**: its surviving
+  `frac_assigned` values are rescaled to sum to the read's previous total. If
+  the survivors held no mass, the total is split equally over them (counted
+  separately in the log);
+- a read with rows only on removed isoforms becomes **unassigned** (no rows);
+- `is_unique` is recomputed for re-split reads (one surviving row = unique).
+
+Reads are only moved among the isoforms they were already compatible with; none
+is sent to the gene the filter blames (a mirror read carries a wrong-strand
+splice). The gene-body sidecar (`gene_body_counts`) gets the same correction on
+its `source=isoform` rows; a read made unassigned loses those rows and is not
+re-placed by the gene-body rules (that needs the alignment).
+
+The tracking is streamed in two passes (pass 1 finds the affected reads and sums
+`frac_assigned` per isoform; pass 2 copies everything else verbatim). Affected
+reads' rows are rewritten at the end of the file; nothing downstream depends on
+row order.
+
+### quant.expr
+
+- removed rows are dropped;
+- for every gene with a removed isoform or an isoform that gained re-split reads,
+  the rows are recomputed from the corrected tracking the way the streaming quant
+  writer derives them: `all_reads` = sum of `frac_assigned`; `uniq_reads` /
+  `uniq_FSM_reads` gain the reads that became unique; `isoform_fraction` and
+  `unique_gene_read_fraction` over the gene's new total; `RPM_total_reads` moves
+  with `all_reads` (`num_total_reads` from the run, or back-derived from the
+  file by the standalone util); `has_FSM_read` cannot change;
+- `TPM` = `all_reads` / sum of `all_reads` * 1e6 over the file, as the merge
+  computes it.
+
+When a quant.expr row's `all_reads` is not the tracking sum (`--no_stream_reads`
+with coverage normalization weights a multipath by its read weight), the change
+is applied as a delta on the printed value and the log counts those rows.
+
+With `mismap_resplit_tracking` false, or no tracking, the old rewrite applies:
+drop the rows, renormalize TPM, recompute the two fractions for genes that lost a
+member.
 
 ## Where it runs
 
@@ -116,6 +154,17 @@ merged genome-wide gtf + quant (whichever of the three scattering arms produced
 them), before `splice_pattern_collapse`. Its filtered gtf/quant become the
 `mergedGTF`/`mergedQuantExpr` outputs; the removal log is `mismappingFilterLog`.
 Toggle with the workflow input `filter_mismappings` (default true).
+
+The task also takes the merged tracking (and gene-body sidecar) and its
+corrected copies become `mergedQuantTracking` / `mergedGeneBodyTracking`; its
+`mismap_*` config keys come from `config_update_json`. When the filter runs and
+`build_sc_sparse_shards` is set, the per-contig single-cell shard matrices are
+built AFTER the filter (`sc_shard_sparse_filtered`), each from its shard
+tracking corrected with `util/apply_mismapping_filter_to_tracking.py` and the
+filter log; a read's rows all lie in one contig shard, so this equals the merged
+correction. They cannot be fixed at the matrix merge: shard matrices are cell x
+isoform sums, so a re-split read is no longer visible there. Without the filter
+(quant-only, or `filter_mismappings` false) they stay inside the contig scatter.
 
 ```
  merge (by_chunk | by_chromosome | off)
@@ -144,6 +193,7 @@ standalone util and the WDL task take `--oversimplify` / `oversimplify` for this
 | `mismap_max_expr_fraction` | `0.01` | remove only if expr < this fraction of the match's expr |
 | `mismap_junction_tolerance` | `20` | bp tolerance, mirror splice site vs opp-strand boundary |
 | `mismap_min_base_overlap` | `0.5` | mirror: min exonic base-overlap fraction |
+| `mismap_resplit_tracking` | `True` | also correct the read tracking (and gene-body sidecar) and recompute quant.expr from it |
 
 The standalone util exposes the same as `--min_seq_identity`,
 `--min_seq_coverage`, `--max_expr_fraction`, `--junction_tolerance`,
@@ -152,8 +202,15 @@ The standalone util exposes the same as `--min_seq_identity`,
 ## Components
 
 - `pylib/AlignmentMismappingFilter.py` — the detectors and the gtf/quant rewrite.
+- `pylib/MismapTrackingResplit.py` — the tracking / gene-body correction and the
+  quant.expr recompute (stdlib only).
+- `util/apply_mismapping_filter_to_tracking.py` — the tracking correction alone,
+  from a filter log (single-cell shard matrices).
 - `util/filter_LRAA_isoforms_by_mismapping.py` — standalone CLI (the WDL task
-  runs this): `--gtf --quant_expr --genome --output_gtf --output_quant_expr`.
+  runs this): `--gtf --quant_expr --genome --output_gtf --output_quant_expr`,
+  optionally `--quant_tracking/--output_quant_tracking`,
+  `--gene_body_tracking/--output_gene_body_tracking`, `--config_update`,
+  `--num_total_reads`.
 - `LRAA` — `--no_filter_mismappings`; `_maybe_filter_mismappings` called
   post-merge in `_run_jobs_schedule_and_merge` (top level only) and
   `_run_chunked_mode`.

@@ -4416,6 +4416,7 @@ def _run_chunked_mode(args):
         # discovery run that produced no model set failed, it did not find
         # nothing.
         wanted.append(("gtf", "{}.gtf".format(output_prefix)))
+    tracking_dest = None
     for key, dest in wanted:
         src = merged.get(key)
         if not src or not os.path.exists(src):
@@ -4431,6 +4432,8 @@ def _run_chunked_mode(args):
             )
         shutil.copyfile(src, dest)
         logger.info("wrote %s", dest)
+        if key == "quant_tracking":
+            tracking_dest = dest
 
     # OPTIONAL, unlike the three above. Stage 6 merges the per-unit
     # read-assignment summaries when every unit wrote one and returns None when
@@ -4444,6 +4447,7 @@ def _run_chunked_mode(args):
         shutil.copyfile(summary_src, summary_dest)
         logger.info("wrote %s", summary_dest)
 
+    gene_body_dest = None
     gene_body_src = merged.get("gene_body_tracking")
     if LRAA_Globals.config.get("gene_body_counts", False) and not gene_body_src:
         sys.exit(
@@ -4467,6 +4471,8 @@ def _run_chunked_mode(args):
             "{}.gtf".format(output_prefix),
             "{}.quant.expr".format(output_prefix),
             args.genome,
+            tracking_path=tracking_dest,
+            gene_body_tracking_path=gene_body_dest,
         )
 
     # Derived from the published gtf, so the chunked and unchunked paths run the same
@@ -4639,7 +4645,9 @@ def _maybe_stop_monitor(monitor_obj):
         pass
 
 
-def _maybe_filter_mismappings(gtf_path, quant_path, genome_fasta):
+def _maybe_filter_mismappings(
+    gtf_path, quant_path, genome_fasta, tracking_path=None, gene_body_tracking_path=None
+):
     """Post-merge, whole-genome alignment-mismapping filter (v0.40.0).
 
     Rewrites the merged gtf + quant.expr IN PLACE, removing isoforms that are
@@ -4648,6 +4656,15 @@ def _maybe_filter_mismappings(gtf_path, quant_path, genome_fasta):
     to a different-gene higher-expressed model, in either case carrying
     < mismap_max_expr_fraction of that model's expression). Also writes
     <gtf>.mismapping_filter.log naming every removed model and why.
+
+    With tracking_path (and config mismap_resplit_tracking, on by default) the read
+    tracking is corrected in place too, keeping its compression and header: rows of
+    removed isoforms are dropped, reads they shared are re-split over their surviving
+    isoforms, reads with only removed isoforms become unassigned, and quant.expr is
+    recomputed from the corrected tracking for the affected genes
+    (MismapTrackingResplit). The gene-body sidecar, when given, gets the same
+    correction. Every output is written to a temp file first and only then renamed,
+    all together, so a failure leaves all of them as they were.
 
     ON BY DEFAULT (see --no_filter_mismappings). It requires the genome fasta and
     is a no-op under --quant_only (the callers only invoke it in discovery). A
@@ -4670,10 +4687,32 @@ def _maybe_filter_mismappings(gtf_path, quant_path, genome_fasta):
 
     import AlignmentMismappingFilter
 
+    resplit = bool(LRAA_Globals.config.get("mismap_resplit_tracking", True))
+    if not (tracking_path and os.path.exists(tracking_path)):
+        if resplit:
+            logger.warning(
+                "alignment-mismapping filter: no read tracking file (%s) to correct; "
+                "only the gtf and quant.expr are filtered",
+                tracking_path,
+            )
+        tracking_path = None
+    if not (gene_body_tracking_path and os.path.exists(gene_body_tracking_path)):
+        gene_body_tracking_path = None
+    if not resplit:
+        tracking_path = None
+        gene_body_tracking_path = None
+
     gtf_tmp = gtf_path + ".mismap_filtered.tmp"
     quant_tmp = quant_path + ".mismap_filtered.tmp"
+    tracking_tmp = (tracking_path + ".mismap_filtered.tmp") if tracking_path else None
+    gene_body_tmp = (
+        (gene_body_tracking_path + ".mismap_filtered.tmp")
+        if gene_body_tracking_path
+        else None
+    )
     log_out = gtf_path + ".mismapping_filter.log"
     out_dir = os.path.dirname(os.path.abspath(gtf_path))
+    tmps = [p for p in (gtf_tmp, quant_tmp, tracking_tmp, gene_body_tmp) if p]
     try:
         with tempfile.TemporaryDirectory(prefix="lraa_mismap_", dir=out_dir) as wd:
             drop = AlignmentMismappingFilter.run_mismapping_filter(
@@ -4685,9 +4724,18 @@ def _maybe_filter_mismappings(gtf_path, quant_path, genome_fasta):
                 log_out=log_out,
                 workdir=wd,
                 threads=LRAA_Globals.config.get("tool_threads", 1),
+                tracking_in=tracking_path,
+                tracking_out=tracking_tmp,
+                gene_body_in=gene_body_tracking_path,
+                gene_body_out=gene_body_tmp,
+                num_total_reads=LRAA_Globals.config.get("num_total_reads"),
             )
         os.replace(gtf_tmp, gtf_path)
         os.replace(quant_tmp, quant_path)
+        if tracking_tmp:
+            os.replace(tracking_tmp, tracking_path)
+        if gene_body_tmp:
+            os.replace(gene_body_tmp, gene_body_tracking_path)
         _ensure_lraa_version_comment(gtf_path)
         _ensure_lraa_version_comment(quant_path)
         logger.info(
@@ -4697,7 +4745,7 @@ def _maybe_filter_mismappings(gtf_path, quant_path, genome_fasta):
         logger.exception(
             "alignment-mismapping filter FAILED; merged outputs left unfiltered"
         )
-        for p in (gtf_tmp, quant_tmp):
+        for p in tmps:
             try:
                 if os.path.exists(p):
                     os.remove(p)
@@ -5201,7 +5249,11 @@ def _run_jobs_schedule_and_merge(
 
         if not os.environ.get(ChunkedRun.WORKER_ENV):
             _maybe_filter_mismappings(
-                gtf_output_filename, quant_out_fn, genome_fasta
+                gtf_output_filename,
+                quant_out_fn,
+                genome_fasta,
+                tracking_path=track_out_fn,
+                gene_body_tracking_path=gene_body_out_fn,
             )
 
         # BED for final GTF

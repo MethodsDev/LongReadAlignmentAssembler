@@ -35,6 +35,7 @@ import os
 import re
 import csv
 import logging
+import shutil
 import subprocess
 from collections import defaultdict
 
@@ -415,11 +416,15 @@ def _write_filtered_quant(comments, fieldnames, rows, drop_set, info, quant_out)
             writer.writerow(r)
 
 
-def _write_log(log_out, mirror, sequence, info, expr, total_models, n_survivors):
+def _write_log(log_out, mirror, sequence, info, expr, total_models, n_survivors,
+               tracking_summary=None):
     with open(log_out, "wt") as ofh:
+        # One leading comment line, as before: the tracking correction's counts, when it
+        # ran, are appended to that same line so readers that skip one line still work.
         ofh.write(
-            "# LRAA alignment-mismapping filter: {} of {} models removed, {} retained\n".format(
-                len(set(mirror) | set(sequence)), total_models, n_survivors
+            "# LRAA alignment-mismapping filter: {} of {} models removed, {} retained{}\n".format(
+                len(set(mirror) | set(sequence)), total_models, n_survivors,
+                ("; " + tracking_summary) if tracking_summary else "",
             )
         )
         ofh.write(
@@ -478,9 +483,18 @@ def _write_log(log_out, mirror, sequence, info, expr, total_models, n_survivors)
 # ---------------------------------------------------------------------------
 def run_mismapping_filter(
     gtf_in, quant_in, genome_fasta, gtf_out, quant_out, log_out, workdir, threads=1,
-    exempt_contigs=None,
+    exempt_contigs=None, tracking_in=None, tracking_out=None, gene_body_in=None,
+    gene_body_out=None, num_total_reads=None,
 ):
     """Filter a merged whole-genome GTF + quant.expr. Returns the drop-set.
+
+    tracking_in/tracking_out: the merged read tracking of the same run. When given (and
+    config mismap_resplit_tracking is on, the default), the tracking is corrected too
+    (MismapTrackingResplit): rows of removed isoforms are dropped, reads they shared are
+    re-split over their surviving isoforms, and quant.expr is recomputed from the
+    corrected tracking for the affected genes instead of only dropping rows.
+    gene_body_in/gene_body_out: the gene-body sidecar, corrected alongside. Every *_out
+    is written whether or not anything was removed, so a caller can always rename it.
 
     exempt_contigs: contigs whose models are carried forward untouched. Oversimplify
     contigs (e.g. chrM) hold reference models copied forward regardless of the reads,
@@ -537,6 +551,35 @@ def run_mismapping_filter(
     )
 
     _write_filtered_gtf(gtf_in, gtf_out, drop_set)
-    _write_filtered_quant(comments, fieldnames, rows, drop_set, info, quant_out)
-    _write_log(log_out, mirror, sequence, info, expr, len(info), n_survivors)
+
+    tracking_summary = None
+    if tracking_in and tracking_out and cfg.get("mismap_resplit_tracking", True):
+        import MismapTrackingResplit as MTR
+
+        if drop_set:
+            result, stats = MTR.apply_to_outputs(
+                drop_set, tracking_in, tracking_out,
+                gene_body_in=gene_body_in, gene_body_out=gene_body_out,
+            )
+            survivors, stats["quant"] = MTR.recompute_quant_rows(
+                fieldnames, rows, drop_set, result, num_total_reads=num_total_reads
+            )
+            MTR.write_quant(comments, fieldnames, survivors, quant_out)
+            if stats["quant"]["dropped_expressed_without_rows"]:
+                logger.warning(
+                    "%d removed isoform(s) have all_reads > 0 but no tracking rows in %s: "
+                    "is the tracking from the same run?",
+                    stats["quant"]["dropped_expressed_without_rows"], tracking_in,
+                )
+            tracking_summary = MTR.log_summary(result, stats)
+        else:
+            shutil.copyfile(tracking_in, tracking_out)
+            if gene_body_in and gene_body_out:
+                shutil.copyfile(gene_body_in, gene_body_out)
+            _write_filtered_quant(comments, fieldnames, rows, drop_set, info, quant_out)
+    else:
+        _write_filtered_quant(comments, fieldnames, rows, drop_set, info, quant_out)
+
+    _write_log(log_out, mirror, sequence, info, expr, len(info), n_survivors,
+               tracking_summary=tracking_summary)
     return drop_set

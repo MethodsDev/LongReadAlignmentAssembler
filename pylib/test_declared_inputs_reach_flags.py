@@ -112,6 +112,12 @@ DIVERGENT_CALL_INPUTS = {
         # scattered call cannot carry one.
         "region": "requires scattering=off by validate_scattering",
     },
+    # sc_shard_sparse (inside the contig scatter) and sc_shard_sparse_filtered (after
+    # the alignment-mismapping filter). LRAA.wdl calls the in-scatter one only when the
+    # filter does not run (!run_mismapping_filter), so there is no filter log to give it.
+    ("LRAA.wdl", "sc_build_shard_sparse"): {
+        "mismapping_filter_log": "the in-scatter call runs only when the mismapping filter does not (run_mismapping_filter false)",
+    },
     # LRAA_by_cluster (per-cluster discovery) and LRAA_final_quant (quant_only = true
     # over the whole bam).
     ("LRAA-cell_cluster_guided.wdl", "LRAA_wf"): {
