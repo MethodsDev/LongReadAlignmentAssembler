@@ -1,4 +1,4 @@
-Unreleased (next version after v0.54.0; no version number yet)
+v0.99.0-dev (unreleased)
 
 Single-cell workflow change. Apart from the PolyA change and the optional immune-gene counting
 below, pooled (bulk and single-cell) LRAA outputs are unchanged; the cluster-guided single-cell
