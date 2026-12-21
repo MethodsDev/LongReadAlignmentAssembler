@@ -1161,9 +1161,9 @@ workflow LRAA_wf {
         File? sc_cell_clusters = if defined(cell_clusters_tsv) then cell_clusters_tsv else sc_seurat.cluster_assignments_tsv
 
         # 3) Per-cluster pseudobulk: the run's quant summed over each cluster's cells (no
-        # EM per cluster; util/sc/tracking_to_cluster_pseudobulk_exprs.py). Rows of
-        # isoforms the mismapping filter removed are skipped, as they are absent from the
-        # quant.expr.
+        # EM per cluster; util/sc/tracking_to_cluster_pseudobulk_exprs.py). The filter's
+        # corrected tracking has no rows of the isoforms it removed; the filter log is passed
+        # anyway, so a run with mismap_resplit_tracking off skips those rows too.
         if (defined(sc_cell_clusters)) {
             call SCTasks.split_pooled_quant_by_cluster as sc_split_quant_by_cluster {
                 input:

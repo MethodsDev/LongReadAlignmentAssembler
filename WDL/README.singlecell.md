@@ -143,8 +143,10 @@ Other:
   discards), for the differential site-usage utilities' `--rdna_mask_bed`
   (docs/single_cell_differential_usage.md); skipped with `emit_rdna_mask_bed = false`
 
-Known gap: the cell matrices still count the isoforms the mismapping filter removed from the
-GTF and quant.expr (as in v0.54.0); the pseudobulk leaves them out.
+When the alignment-mismapping filter removes isoforms, the tracking the cell matrices are built
+from is the filter's corrected copy (removed isoforms' rows dropped, their shared reads re-split
+over the surviving isoforms; docs/alignment_mismapping_filter.md), so the GTF, quant.expr,
+tracking, cell matrices and pseudobulk agree.
 
 ## How to run
 
