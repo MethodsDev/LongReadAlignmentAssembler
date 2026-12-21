@@ -74,9 +74,10 @@ test_wrapper_basic_QOnly_nucseq:
 	python3 check_nucseq_outputs.py sc_pipe_outdir-basic-QOnly-nucseq
 
 # Cluster-guided discovery was removed: the wrapper must stop with a message before any
-# LRAA task starts. miniwdl puts each run in a new timestamped dir under -d.
+# LRAA task starts. miniwdl puts each run in a new timestamped dir under -d. The run is
+# in a subshell so that ! negates the whole run, not MINIWDL_RUN's leading assignment.
 test_wrapper_refuses_cluster_guided:
-	! $(MINIWDL_RUN) ../../../WDL/LRAA-singlecell.wdl -i singlecell-test-mode-basic.inputs.json single_cell_pipe_mode=cluster-guided -d sc_pipe_outdir-refuse-cluster-guided $(LRAA_WDL_DOCKER_CORE_SC) $(LRAA_WDL_EXTRA) > sc_pipe_outdir-refuse-cluster-guided.log 2>&1
+	! ( $(MINIWDL_RUN) ../../../WDL/LRAA-singlecell.wdl -i singlecell-test-mode-basic.inputs.json -d sc_pipe_outdir-refuse-cluster-guided single_cell_pipe_mode=cluster-guided $(LRAA_WDL_DOCKER_CORE_SC) $(LRAA_WDL_EXTRA) ) > sc_pipe_outdir-refuse-cluster-guided.log 2>&1
 	python3 check_refused_run.py sc_pipe_outdir-refuse-cluster-guided 'cluster-guided isoform discovery was removed'
 
 
