@@ -129,8 +129,10 @@ def test_slices_pass_but_other_organisms_fail():
 
 def test_test_fixture_genomes_pass_the_default_build():
     import glob
+    # isfile: test run dirs under testing/ can hold dangling links to localized inputs
     fas = [p for p in glob.glob(os.path.join(REPO, "testing", "**", "*.fa"), recursive=True)
-           if os.path.getsize(p) < 50e6]
+           if os.path.isfile(p) and os.path.getsize(p) < 50e6]
+    assert fas
     for fa in fas:
         lengths, name = {}, None
         for line in open(fa):
