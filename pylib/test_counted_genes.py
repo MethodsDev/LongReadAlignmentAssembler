@@ -130,7 +130,8 @@ def test_gene_recognition_is_by_biotype_and_explicit_mhc_names():
     f = CountedGenes.classify_gene
     assert f("g", "IGHM", "IG_C_gene", "human") == "constant"
     assert f("g", "TRBV2", "TR_V_gene", "human") == "segment"
-    assert f("g", "IGKV1", "IG_V_pseudogene", "human") is None
+    assert f("g", "IGKV1", "IG_V_pseudogene", "human") == "pseudogene"
+    assert f("g", "TRADD", "protein_coding", "human") is None
     assert f("g", "HLA-DRB1", "protein_coding", "human") == "mhc"
     assert f("g", "HLA-DMA", "protein_coding", "human") is None
     assert f("g", "H2-K1", "protein_coding", "human") is None
@@ -185,7 +186,8 @@ def test_mask_shifted_to_a_chunk_masks_the_same_bases(data):
         p.mask_bed, "chr1", 5000, "mini", str(data["dir"] / "c")
     )
     mask = CountedGenes.load_mask_bed(bed)
-    assert mask == {("mini", "-"): ([4000], [4600]), ("mini", "+"): ([15000], [16000])}
+    # IGKC and IGKV1 are one IGK locus span (1001-9600 on -); HLA-A its gene span
+    assert mask == {("mini", "-"): ([0], [4600]), ("mini", "+"): ([15000], [16000])}
     assert CountedGenes.shift_mask_bed(p.mask_bed, "chr2", 0, "m", str(data["dir"] / "c")) is None
 
 

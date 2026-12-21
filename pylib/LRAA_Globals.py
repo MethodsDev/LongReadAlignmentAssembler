@@ -164,11 +164,76 @@ config = {
     # are counted separately, by exon overlap, with no identity floor, intron limit or
     # EM; the counts are folded into the run's outputs. Needs an annotation.
     "count_only_immune_genes": False,
-    # Annotation to recognize the genes in when --gtf is not it: the guide of a
-    # cluster-guided or final quant run is LRAA's own GTF. None: --gtf.
+    # Annotation to recognize the genes in when --gtf is not it, e.g. a quant-only run
+    # against LRAA's own GTF, which names only the genes that had reads and so cannot
+    # give locus spans. None: --gtf.
     "count_only_genes_gtf": None,
     # Further genes to count this way: names or gene ids, separated by spaces or commas.
     "count_only_gene_names": None,
+    # How each set of count-only genes is masked: "locus" masks the genomic span of a
+    # whole IG/TR locus, from its first to its last annotated segment on each strand, so
+    # reads between segments (rearranged V(D)J pieces, pseudogene and intronic reads) do
+    # not build models of their own; "gene_span" masks each gene's own span. MHC genes
+    # use gene spans so the other genes of the MHC region (TAP1/2, PSMB8/9, complement,
+    # ...) are still assembled. Sets: ig_tr, mhc, user (count_only_gene_names).
+    "count_only_mask_method": {"ig_tr": "locus", "mhc": "gene_span", "user": "gene_span"},
+    # IG/TR genes by annotation type (gene_type, or gene_biotype): GENCODE/Ensembl
+    # IG_*_gene / TR_*_gene and their pseudogene types (pseudogenes help place the
+    # locus and, under "locus", are counted on their own models), and RefSeq-style
+    # C_region / V_segment / ... types.
+    "count_only_ig_tr_gene_type_regex": (
+        r"^(IG|TR)_((C|V|D|J|LV)_)?(gene|pseudogene)$"
+        r"|^(C_region|[VDJ]_segment)(_pseudogene)?$"
+    ),
+    # Locus of an IG/TR gene, by gene name (case-insensitive, so human IGHV1-2 and mouse
+    # Ighv1-2 both match; mouse TRG genes are Tcrg-*). TRA and TRD share one locus. With
+    # no type attribute on a gene, these names are also how it is recognized, so they
+    # require a digit after the segment letter and name the constant genes exactly:
+    # TRADD, TRDN, IGHMBP2 and IGLL1 are not IG/TR genes.
+    "count_only_ig_tr_loci": {
+        "IGH": r"^IGH(V\d|D\d|J\d)|^IGH(M|D|E|EP\d|GP|G\d\w?|A|A\d)$",
+        "IGK": r"^IGK(V\d|J\d)|^IGKC$",
+        "IGL": r"^IGL(V\d|J\d)|^IGLC\d?$",
+        "TRA_TRD": r"^TRA(V\d|J\d)|^TRAC$|^TRD(V\d|D\d|J\d)|^TRDC$",
+        "TRB": r"^TRB(V\d|D\d|J\d)|^TRBC\d?$",
+        "TRG": r"^TRG(V\d|J\d|JP\d?$)|^TRGC\d$|^TCRG-(V|J|C)\d",
+    },
+    # IG/TR constant genes by name, for annotations without a type attribute (a type
+    # *_C_gene / C_region says it directly). The counter gives a read covering a
+    # constant gene to it before any V, D or J segment.
+    "count_only_ig_tr_constant_name_regex": (
+        r"^(IGH(M|D|E|A\d?|G\d\w?)|IGKC|IGLC\d?|TRAC|TRDC|TRBC\d?|TRGC\d|TCRG-C\d)$"
+    ),
+    # Genes matching this are kept out of the locus spans and masked on their own span
+    # when counted: orphons (IGHV1OR15-1, TRBV20OR9-2, IGKV1OR2-118, ...) lie away from
+    # the locus, some on the locus chromosome.
+    "count_only_locus_exclude_name_regex": r"OR\d",
+    # A locus span is split where consecutive members are further apart than this, so
+    # a stray member cannot stretch the span over unrelated genes (GENCODE v47: the
+    # largest gap within a locus is 130 kb, IGL; the two IGK clusters on + are 954 kb
+    # apart and stay separate spans).
+    "count_only_locus_max_gap_bp": 250000,
+    # Other annotated genes overlapping a locus span on its strand (GENCODE v47: PRSS1,
+    # PRSS2 in TRB; VPREB1, GGTLC2, IGLL5 in IGL; TARP in TRG; OR4E2 in TRA; lncRNAs)
+    # have their reads masked with the locus. True: count them too, by exon overlap like
+    # the IG/TR genes, so they keep gene-level counts (no isoform analysis). False:
+    # leave them in the isoform analysis, where the mask leaves them few reads.
+    "count_only_locus_count_embedded_genes": True,
+    # MHC genes counted this way, by organism. Explicit names, not a prefix: HLA-DMA/DMB/
+    # DOA/DOB are conserved and keep their isoform analysis, and the mouse H2- prefix
+    # also names unrelated genes of the region (H2-Ke6 is Hsd17b8, H2-Ke2 is Pfdn6).
+    "count_only_mhc_gene_names": {
+        "human": [
+            "HLA-A", "HLA-B", "HLA-C", "HLA-E", "HLA-F", "HLA-G", "HLA-DRA", "HLA-DRB1",
+            "HLA-DRB3", "HLA-DRB4", "HLA-DRB5", "HLA-DQA1", "HLA-DQA2", "HLA-DQB1",
+            "HLA-DQB2", "HLA-DPA1", "HLA-DPB1",
+        ],
+        "mouse": [
+            "H2-K1", "H2-D1", "H2-L", "H2-Q1", "H2-Q2", "H2-Q4", "H2-Q6", "H2-Q7",
+            "H2-Q10", "H2-T3", "H2-T10", "H2-T22", "H2-T23", "H2-T24", "H2-Aa",
+            "H2-Ab1", "H2-Eb1", "H2-Eb2", "H2-Ea",
+        ],
+    },
     # aligned bases a read needs in a count-only gene's span to be taken out of the
     # isoform analysis, and exonic bases it needs to be counted on a transcript
     "counted_genes_min_overlap_bp": 50,

@@ -17,7 +17,15 @@ outputs are gone.
 - Immune genes can be counted apart from isoform analysis (config count_only_immune_genes, off by
   default; workflow input of the same name). Immunoglobulin, T-cell receptor and MHC genes
   recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
-  without the percent-identity floor, the intron limit or EM, then folded into the outputs. See
+  without the percent-identity floor, the intron limit or EM, then folded into the outputs. IG
+  and TR loci (IGH, IGK, IGL, TRA/TRD, TRB, TRG) are masked whole, from the first to the last
+  annotated segment, and the IG/TR pseudogenes and other genes inside them are counted with them;
+  MHC genes are masked by gene span. Genes are recognized by annotation type, or by name in an
+  annotation without one. Config keys count_only_mask_method, count_only_ig_tr_gene_type_regex,
+  count_only_ig_tr_loci, count_only_ig_tr_constant_name_regex,
+  count_only_locus_exclude_name_regex, count_only_locus_max_gap_bp,
+  count_only_locus_count_embedded_genes, count_only_mhc_gene_names. The collated single-cell
+  read-assignment summary keeps the counted_genes rows (level counted_genes). See
   docs/count_only_immune_genes.md.
 - config organism (default human; mouse is also bundled) picks the rDNA sequence to mask and the MHC
   gene names. Set to any other name, no rDNA is masked unless --rdna_mask_fasta is given. Runs that
