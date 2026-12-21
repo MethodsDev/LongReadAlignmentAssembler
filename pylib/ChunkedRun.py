@@ -2416,7 +2416,9 @@ def _gtf_contigs(gtf_filename):
 
     try:
         contigs = set()
-        with open(gtf_filename, "rt") as fh:
+        # open_text: a gzipped --gtf reaches here with scattering = off (LRAA.wdl runs
+        # one chunked LRAA on the caller's file as given).
+        with open_text(gtf_filename) as fh:
             for line in fh:
                 if line.startswith("#"):
                     continue
