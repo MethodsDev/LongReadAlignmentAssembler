@@ -4752,31 +4752,44 @@ def _fold_in_counted_genes(
         scope=(contigs, strand, region),
     )
 
-    # Their rows in the read-assignment summary, ahead of a recomputed TOTAL.
-    summary = f"{output_prefix}.read_assignment.summary.tsv"
-    if os.path.exists(summary):
-        with tempfile.TemporaryDirectory(
-            prefix="lraa_counted_", dir=os.path.dirname(os.path.abspath(summary))
-        ) as wd:
-            parts = [os.path.join(wd, "run.tsv")]
-            with open(summary, "rt") as fh, open(parts[0], "wt") as ofh:
-                ofh.writelines(l for l in fh if not l.startswith("TOTAL\t"))
-            for i, ((contig, orient), stats) in enumerate(sorted(result.stats.items())):
-                if stats["reads"]:
-                    parts.append(os.path.join(wd, f"{i}.tsv"))
-                    _write_read_assignment_summary(
-                        parts[-1], contig, orient,
-                        {
-                            "reads_total": stats["reads"],
-                            "reads_kept_genome": stats["assigned"],
-                        },
-                    )
-                    with open(parts[-1], "rt") as fh:
-                        text = fh.read()
-                    with open(parts[-1], "wt") as ofh:
-                        ofh.write(text.replace("\nworker\t", "\ncounted_genes\t"))
-            _merge_read_assignment_summary_files(parts, summary)
+    _append_counted_genes_summary_rows(
+        f"{output_prefix}.read_assignment.summary.tsv", result.stats
+    )
     return result.transcript_ids
+
+
+def _append_counted_genes_summary_rows(summary, stats_by_contig_strand):
+    """Add a ``counted_genes`` row per (contig, strand) with reads, ahead of a recomputed TOTAL.
+
+    ``stats_by_contig_strand``: {(contig, strand): {"reads": masked, "assigned": counted}}.
+    The rows are read by util/misc/collate_read_assignment_summaries.py, which keeps
+    their row type as the ``counted_genes`` level.
+    """
+    if not os.path.exists(summary):
+        return
+    with tempfile.TemporaryDirectory(
+        prefix="lraa_counted_", dir=os.path.dirname(os.path.abspath(summary))
+    ) as wd:
+        parts = [os.path.join(wd, "run.tsv")]
+        with open(summary, "rt") as fh, open(parts[0], "wt") as ofh:
+            ofh.writelines(l for l in fh if not l.startswith("TOTAL\t"))
+        for i, ((contig, orient), stats) in enumerate(
+            sorted(stats_by_contig_strand.items())
+        ):
+            if stats["reads"]:
+                parts.append(os.path.join(wd, f"{i}.tsv"))
+                _write_read_assignment_summary(
+                    parts[-1], contig, orient,
+                    {
+                        "reads_total": stats["reads"],
+                        "reads_kept_genome": stats["assigned"],
+                    },
+                )
+                with open(parts[-1], "rt") as fh:
+                    text = fh.read()
+                with open(parts[-1], "wt") as ofh:
+                    ofh.write(text.replace("\nworker\t", "\ncounted_genes\t"))
+        _merge_read_assignment_summary_files(parts, summary)
 
 
 def _maybe_filter_mismappings(

@@ -42,7 +42,8 @@ Most reads of some of these genes were therefore lost.
 
 Reads less than half exonic are not counted on a transcript. They go to the gene-body counts if
 those are on. `read_assignment.summary.tsv` has a `counted_genes` row per contig and strand with
-the masked and the counted reads.
+the masked and the counted reads. The single-cell collated summary
+(`*.read_assignment.summary.collated.tsv`) keeps them as rows of level `counted_genes`.
 
 ## What the output contains
 

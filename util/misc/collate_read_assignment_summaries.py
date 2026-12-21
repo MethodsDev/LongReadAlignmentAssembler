@@ -16,6 +16,9 @@ THE TABLE HAS THREE LEVELS, and they are nested rather than parallel:
                   fractions are chunk-local and are copied through unchanged --
                   they are already correct against that chunk's own denominator,
                   and they are what makes a bad chunk visible.
+    counted_genes one row per contig and strand of a cluster's count-only (immune)
+                  gene reads, when that mode is on; nested in the cluster row like
+                  chunk rows, and carrying no chunk_id.
     cluster       one row per input file: that file's own ``TOTAL``, re-emitted.
     all_clusters  ONE row, aggregated over every cluster row.
 
@@ -82,6 +85,12 @@ sys.path.insert(
 import ChunkedRun  # noqa: E402  (path insert must precede the import)
 
 LEVEL_CHUNK = "chunk"
+# The reads masked as count-only (immune) genes and counted apart from isoform
+# analysis (pylib/CountedGenes.py): LRAA appends one ``counted_genes`` row per contig
+# and strand to its summary, ahead of a TOTAL that includes them. Like chunk rows they
+# are nested in their cluster's row. They keep their own level so they stay
+# distinguishable from the chunk rows; relabelled ``chunk`` they read as unnamed cuts.
+LEVEL_COUNTED_GENES = "counted_genes"
 LEVEL_CLUSTER = "cluster"
 LEVEL_ALL_CLUSTERS = "all_clusters"
 
@@ -117,9 +126,11 @@ REQUIRED_FIELDS = ("row_type", "contig_acc", "reads_total")
 
 HEADER_COMMENT_LINES = (
     "# ROWS OF DIFFERENT level MUST NOT BE SUMMED. level is one of chunk | "
-    "cluster | all_clusters, and they are nested: a chunk row's reads are already "
-    "counted in its cluster row, and every cluster row's reads are already counted "
-    "in the all_clusters row.",
+    "counted_genes | cluster | all_clusters, and they are nested: a chunk or "
+    "counted_genes row's reads are already counted in its cluster row, and every "
+    "cluster row's reads are already counted in the all_clusters row. counted_genes "
+    "rows are the reads masked as count-only (immune) genes and counted apart from "
+    "isoform analysis.",
     "# THE all_clusters ROW IS A SUM OF PER-CLUSTER PASS-1 POPULATIONS, EACH "
     "THINNED INDEPENDENTLY BY COVERAGE NORMALIZATION. Its reads_total is NOT a "
     "library size and MUST NOT be compared to a pooled-normalized or "
@@ -144,10 +155,11 @@ class CollationError(Exception):
 def _read_summary(cluster_id, path):
     """One per-invocation summary as ``(fieldnames, worker_rows, total_row)``.
 
-    ``worker_rows`` is every row that is not a ``TOTAL``; only ``worker`` and ``TOTAL``
-    exist, and ChunkedRun.merge_read_assignment_summaries refuses anything else before a
-    file can reach here. The ``all_clusters`` aggregate below sums the ``TOTAL`` rows and
-    not these, so worker rows drive only the per-chunk detail.
+    ``worker_rows`` is every row that is not a ``TOTAL``: ``worker`` rows, which
+    ChunkedRun.merge_read_assignment_summaries passes through, and the ``counted_genes``
+    rows LRAA appends after that merge when count-only genes are on. The
+    ``all_clusters`` aggregate below sums the ``TOTAL`` rows and not these, so these
+    rows drive only the per-chunk detail.
 
     Comment lines are dropped before parsing so a collated file, or any summary
     that grows a provenance header, can be read back by this same function.
@@ -331,7 +343,11 @@ def collate(
 
         for row in workers:
             out = {f: row.get(f, "") for f in fieldnames}
-            out["level"] = LEVEL_CHUNK
+            out["level"] = (
+                LEVEL_COUNTED_GENES
+                if (row.get("row_type") or "").strip() == LEVEL_COUNTED_GENES
+                else LEVEL_CHUNK
+            )
             out["cluster_id"] = cluster_id
             # Empty when the input predates the column. Not guessed at from
             # unit_id, which appends the orientation and so names a strand.

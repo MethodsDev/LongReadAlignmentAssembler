@@ -252,7 +252,7 @@ def test_the_comment_lines_forbid_summing_and_forbid_the_pseudobulk_diff(collate
     text = " ".join(comments)
 
     assert "MUST NOT BE SUMMED" in text
-    assert "chunk | cluster | all_clusters" in text
+    assert "chunk | counted_genes | cluster | all_clusters" in text
 
     # The all_clusters row is a sum of independently-thinned per-cluster
     # populations, so it is not a library size and not the pseudobulk figure.
@@ -721,3 +721,32 @@ def test_no_all_clusters_omits_the_aggregate(collated, tmp_path):
     assert _one(rows, "cluster")["cluster_id"] == "pseudobulk"
     assert int(_one(rows, "cluster")["reads_total"]) == BIG_TOTAL
     assert {r["population"] for r in rows} == {"pooled_thinned"}
+
+
+# -- count-only (immune) genes: LRAA appends counted_genes rows after the chunk merge
+
+
+def test_counted_genes_rows_keep_their_level(tmp_path):
+    """The Terra test found these rows relabelled as unnamed ``chunk`` rows. They must
+    come through as ``counted_genes``, nested in the cluster TOTAL."""
+
+    root = tmp_path / "c"
+    root.mkdir()
+    path = _cluster_summary(root, "pseudobulk", CLUSTERS[0][1])
+    lraa._append_counted_genes_summary_rows(
+        path,
+        {("chrT", "+"): {"reads": 30, "assigned": 21}, ("chrT", "-"): {"reads": 0, "assigned": 0}},
+    )
+    out = tmp_path / "collated.tsv"
+    collate_mod.collate([("pseudobulk", path)], str(out), emit_all_clusters=False)
+    rows = _rows(out)
+
+    counted = [r for r in rows if r["level"] == "counted_genes"]
+    assert len(counted) == 1
+    assert (counted[0]["contig_acc"], counted[0]["contig_strand"]) == ("chrT", "+")
+    assert (counted[0]["reads_total"], counted[0]["reads_kept_genome"]) == ("30", "21")
+    assert counted[0]["chunk_id"] == ""
+    assert [r["chunk_id"] for r in rows if r["level"] == "chunk"] == ["chrT_00", "chrT_01"]
+    assert _one(rows, "cluster")["reads_total"] == str(SMALL_TOTAL + 30)
+    with open(out) as fh:
+        assert "counted_genes" in fh.readline()
