@@ -37,12 +37,15 @@ def main():
     p.add_argument("--output", required=True, help="output bed (contig, start, end)")
     p.add_argument("--rdna_mask_fasta", default=None,
                    help=f"rDNA repeat-unit fasta (default: {RdnaMask.DEFAULT_RDNA_CASSETTE_FASTA})")
+    p.add_argument("--organism", default=None,
+                   help="use the rDNA unit bundled for this organism (human or mouse; default: human); "
+                   "for any other name the bed is empty unless --rdna_mask_fasta is given")
     p.add_argument("--CPU", type=int, default=4, help="minimap2 threads")
     a = p.parse_args()
 
     if not os.path.exists(a.genome):
         sys.exit(f"genome fasta not found: {a.genome}")
-    fasta = RdnaMask.resolve_rdna_fasta(a.rdna_mask_fasta)
+    fasta = RdnaMask.resolve_rdna_fasta(a.rdna_mask_fasta, a.organism)
     with tempfile.TemporaryDirectory(prefix="rdna_mask.", dir=os.path.dirname(os.path.abspath(a.output))) as tmp:
         bed = RdnaMask.build_rdna_mask_bed(a.genome, fasta, cache_dir=tmp, threads=a.CPU)
         if bed is None:

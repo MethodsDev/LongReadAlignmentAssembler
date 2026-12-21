@@ -14,7 +14,11 @@ PYLIB_DIR = os.path.join(ROOT_DIR, "pylib")
 if PYLIB_DIR not in sys.path:
     sys.path.insert(0, PYLIB_DIR)
 
-from gene_symbol_utils import combine_gene_name_and_id, parse_gffcompare_mappings
+from gene_symbol_utils import (
+    combine_gene_name_and_id,
+    parse_gffcompare_mappings,
+    read_ig_tr_segment_kinds,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -106,16 +110,20 @@ def main():
 
     # print(str(ref_id_to_gene_name))
 
+    id_mappings, splice_hash_to_transcript_ids = parse_id_mappings(id_mappings_file)
+
     gff_compare_LRAA_id_to_REF_id_mapping = None
 
     if gffcompare_tracking_filename is not None:
         gff_compare_LRAA_id_to_REF_id_mapping = parse_gffcompare_mappings(
-            gffcompare_tracking_filename
+            gffcompare_tracking_filename,
+            transcript_read_counts=read_transcript_counts(
+                sparseM_dirnames, id_mappings
+            ),
+            ig_tr_segment_kinds=read_ig_tr_segment_kinds(ref_gtf_filename),
         )
 
     # print(str(gff_compare_LRAA_id_to_REF_id_mapping))
-
-    id_mappings, splice_hash_to_transcript_ids = parse_id_mappings(id_mappings_file)
 
     feature_ids_updated = dict()
 
@@ -193,6 +201,47 @@ def write_annotated_id_mappings_file(
                 revised_id_mappings[row["transcript_id"]] = row
 
     return revised_id_mappings
+
+
+def read_transcript_counts(sparseM_dirnames, id_mappings):
+    """transcript id -> reads over all cells, from the isoform matrix among the dirs.
+
+    The isoform matrix is the one whose features are transcript ids. None when no dir has
+    one, e.g. when only gene matrices are given: genes are then named by class code.
+    """
+
+    for dirname in sparseM_dirnames:
+        with gzip.open(os.path.join(dirname, "features.tsv.gz"), "rt") as fh:
+            # an id from an earlier pass may already carry its gene symbol
+            features = [x.rstrip().split("\t")[0].split("^", 1)[-1] for x in fh]
+        num_transcripts = sum(
+            f in id_mappings and id_mappings[f]["transcript_id"] == f for f in features
+        )
+        if not features or num_transcripts < 0.5 * len(features):
+            continue
+
+        matrix_file = os.path.join(dirname, "matrix.mtx.gz")
+        if not os.path.exists(matrix_file):
+            continue
+        totals = [0.0] * len(features)
+        with gzip.open(matrix_file, "rt") as fh:
+            header_seen = False
+            for line in fh:
+                if line.startswith("%"):
+                    continue
+                vals = line.split()
+                if not header_seen:
+                    header_seen = True  # rows, columns, entries
+                    continue
+                totals[int(vals[0]) - 1] += float(vals[2])
+        logger.info("-transcript read counts taken from {}".format(dirname))
+        return dict(zip(features, totals))
+
+    logger.warning(
+        "-no isoform matrix among the sparse matrix dirs: genes are named by class code, "
+        "without read support"
+    )
+    return None
 
 
 def parse_id_mappings(id_mappings_file):

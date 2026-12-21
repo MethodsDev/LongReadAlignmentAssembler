@@ -47,6 +47,7 @@ import TranscriptFiltering
 import ReferenceSupport
 import Util_funcs
 import CpuBudget
+import CountedGenes
 import RdnaMask
 import GeneBodyAssigner
 import LRAA_Globals
@@ -278,13 +279,12 @@ def _require_minimap2_for_transcriptome_alignment(rescue_enabled):
 # config key, and getting it wrong would silently change precedence in chunked
 # mode only:
 #
-#   --HiFi --min_per_id 90, unchunked: _seed_authoritative_config_from_args
-#   writes 90, then the HiFi block overwrites it with 97.0, and 97.0 is what
-#   runs. Forwarded as config_update the worker would seed 90, take 97.0 from
-#   its own HiFi block, then have config_update put 90 back -- the user's value
-#   winning in chunked mode and losing in unchunked mode, for the same command.
+#   a flag the HiFi preset overwrites unconditionally: unchunked, the preset's
+#   value is what runs. Forwarded raw as config_update, the worker would take the
+#   preset's value from its own HiFi block, then have config_update put the user's
+#   back -- winning in chunked mode and losing in unchunked mode, same command.
 #
-# So every key below is checked against _apply_hifi_config_overrides. Three are
+# So every key below is checked against _apply_hifi_config_overrides. Four are
 # written there, and each stays parity-safe for the same reason: the preset is a
 # pure function of args, so the driver and every worker derive the identical
 # value from their own --HiFi, and a run that changed nothing forwards nothing.
@@ -292,11 +292,12 @@ def _require_minimap2_for_transcriptome_alignment(rescue_enabled):
 #     (_apply_hifi_splice_default's `not hasattr` guard).
 #   - min_isoform_fraction: HiFi default applied only when argv did not name it
 #     (_apply_hifi_isoform_fraction_defaults, via user_specified_dests).
+#   - min_per_id: HiFi default applied only when argv did not name it.
 #   - min_frac_gene_unique_reads: written unconditionally, but it has no CLI flag
 #     and --config_update runs after the preset, so a user file still wins.
-# In all three an explicit value wins in both modes.
+# In all four an explicit value wins in both modes.
 #
-# Keys the HiFi preset owns unconditionally -- min_per_id,
+# Keys the HiFi preset owns unconditionally --
 # rescue_unassigned_max_indel_length, max_exon_spur_length,
 # fracture_splice_graph_at_input_transcript_bounds,
 # aggregate_adjacent_splice_boundaries, infer_TSS, infer_PolyA -- are
@@ -596,9 +597,8 @@ def _collect_explicit_config_overrides(args, parser, config):
     resolves 90, and forwarding the resolved 90 gives the worker 90 too, where
     forwarding nothing would leave it on its own default and quantify reads the
     extraction never filtered the same way. Take ``--HiFi --min_per_id 90``: the
-    preset overwrites it, resolved is 97.0, and forwarding 97.0 reproduces
-    unchunked semantics exactly rather than letting config_update's last-wins
-    position hand the worker a 90 that unchunked mode would never have used.
+    worker gets --HiFi but not the flag, so its own preset gives 97; the forwarded
+    90, applied last, restores the user's value.
 
     Ordering is preserved rather than assumed: the driver resolved in main()'s
     order (seed, preset, file) and the worker applies this file in the same last
@@ -644,9 +644,9 @@ def _collect_explicit_config_overrides(args, parser, config):
     # this function purely because nobody had added it to a tuple.
     #
     # Safe generically ONLY because the value emitted is the RESOLVED one. Raw
-    # arguments could not be forwarded this way: min_per_id is seeded from args
-    # and then overwritten by the HiFi preset, so forwarding the raw value would
-    # invert precedence for every preset-owned key.
+    # arguments could not be forwarded this way: a preset-owned key is seeded from
+    # args and then overwritten by the HiFi preset, so forwarding the raw value
+    # would invert its precedence.
     for dest in sorted(vars(args)):
         if not _flag_changed(dest):
             continue
@@ -1203,7 +1203,7 @@ def main():
         "--HiFi",
         action="store_true",
         default=False,
-        help="high fidelity mode (more stringent): min_per_id: 97, infer_TSS, infer_PolyA, max_exon_spur_length: 13",
+        help="high fidelity mode (more stringent): min_per_id: 97 (unless --min_per_id is given), infer_TSS, infer_PolyA, max_exon_spur_length: 13",
     )
 
     parser.add_argument(
@@ -2491,6 +2491,28 @@ def main():
     # there. Chunk workers skip it: their guide is a slice of the one checked here.
     import ChunkedRun
 
+    # Count-only immune genes (pylib/CountedGenes.py): taken out of the annotation, and
+    # masked from the reads, before anything reads either. Top-level run only; a chunk
+    # worker gets its slice of the mask by path in its --config_update file.
+    global COUNTED_GENES_RUN
+    COUNTED_GENES_RUN = None
+    if os.environ.get(ChunkedRun.WORKER_ENV):
+        CountedGenes.activate_mask(LRAA_Globals.config["counted_genes_mask_bed"])
+    elif CountedGenes.enabled():
+        COUNTED_GENES_RUN = CountedGenes.prepare(
+            input_gtf,
+            LRAA_Globals.config["count_only_genes_gtf"],
+            QUANT_ONLY,
+            os.path.join(
+                os.path.dirname(os.path.abspath(output_prefix)),
+                "__{}.counted_genes".format(_safe_token(os.path.basename(output_prefix))),
+            ),
+        )
+        if COUNTED_GENES_RUN is not None:
+            if input_gtf:
+                input_gtf = args.gtf = COUNTED_GENES_RUN.gtf
+            CountedGenes.activate_mask(COUNTED_GENES_RUN.mask_bed)
+
     if (
         input_gtf
         and not QUANT_ONLY
@@ -2692,6 +2714,7 @@ def main():
                 QUANT_ONLY,
                 contig_scope=contig_restriction_scope,
                 rdna_mask_bed=rdna_mask_bed_path,
+                counted_genes_mask_bed=LRAA_Globals.config["counted_genes_mask_bed"],
             )
             logger.info(
                 "splice-graph evidence will use normalized BAM: %s", bam_file_for_sg
@@ -2964,6 +2987,18 @@ def main():
         DEBUG=LRAA_Globals.DEBUG,
         INCLUDE_PRELIM_TRANSCRIPTS=INCLUDE_PRELIM_TRANSCRIPTS,
         VERBOSE=VERBOSE,
+        counted_genes_fold_in=(
+            None
+            if COUNTED_GENES_RUN is None
+            else lambda: _fold_in_counted_genes(
+                args,
+                output_prefix,
+                QUANT_ONLY,
+                bam_file_for_quant,
+                genome_fasta_filename,
+                LRAA_Globals.config["num_total_reads"],
+            )
+        ),
     )
 
     _cleanup_registered_splice_graph_caches(
@@ -2996,11 +3031,14 @@ def _safe_token(token):
 # different cache paths and cannot be confused for one another.
 # Bumped to 12: require_canonical_splice_motif joined the signature.
 # Bumped to 13: junction-quality pruning (junction_clean_* keys).
-# Bumped to 14: PAS exemption from the internal-priming PolyA veto
+# Bumped to 14: counted_genes_mask_bed joined the signature.
+# Bumped to 15: PAS exemption from the internal-priming PolyA veto
 # (polyA_IP_veto_spare_PAS_*).
-SPLICE_GRAPH_CACHE_VERSION = 14
+SPLICE_GRAPH_CACHE_VERSION = 15
 _REGISTERED_SPLICE_GRAPH_CACHE_DIRS = set()
 _SPLICE_GRAPH_CONFIG_KEYS = [
+    # which reads are masked as count-only genes; its name carries a content digest
+    "counted_genes_mask_bed",
     # Ingestion rather than construction: this decides which alignments reach the
     # graph at all (Bam_alignment_extractor.py:58), where every other entry below
     # tunes how a graph is built from whatever arrives.  That category difference
@@ -3468,6 +3506,7 @@ def _normalize_bam_for_splice_graph(
     label=None,
     contig_scope=None,
     rdna_mask_bed=None,
+    counted_genes_mask_bed=None,
 ):
     if normalize_max_cov_level <= 0:
         return input_bam
@@ -3553,6 +3592,7 @@ def _normalize_bam_for_splice_graph(
         norm_window_origin,
         scope,
         rdna_mask_bed,
+        counted_genes_mask_bed,
     )
     normalized_path = cache_path / f"{cache_stem}.bam"
     checkpoint_path = normalized_path.parent / (normalized_path.name + ".ok")
@@ -3655,6 +3695,8 @@ def _normalize_bam_for_splice_graph(
             "--max_intron_length",
             str(max_intron_length),
         ]
+        if counted_genes_mask_bed:
+            cmd += ["--counted_genes_mask_bed", str(counted_genes_mask_bed)]
         logger.info(
             "Running splice-graph BAM normalization: %s",
             (
@@ -4361,6 +4403,7 @@ def _run_chunked_mode(args):
         no_rdna_mask=args.no_rdna_mask,
         rdna_mask_fasta=args.rdna_mask_fasta,
         worker_config_json=worker_config_json,
+        counted_genes_mask_bed=LRAA_Globals.config["counted_genes_mask_bed"],
         **sc_tag_overrides,
     )
 
@@ -4468,6 +4511,10 @@ def _run_chunked_mode(args):
         shutil.copyfile(gene_body_src, gene_body_dest)
         logger.info("wrote %s", gene_body_dest)
 
+    counted_ids = _fold_in_counted_genes(
+        args, output_prefix, args.quant_only, args.bam, args.genome, args.num_total_reads
+    )
+
     # Whole-genome alignment-mismapping filter on the merged genome-wide outputs,
     # before splice collapse so it describes the filtered model set. The chunk
     # merge has already translated coordinates and namespaced ids by this point,
@@ -4480,6 +4527,7 @@ def _run_chunked_mode(args):
             args.genome,
             tracking_path=tracking_dest,
             gene_body_tracking_path=gene_body_dest,
+            exempt_transcript_ids=counted_ids,
         )
 
     # Derived from the published gtf, so the chunked and unchunked paths run the same
@@ -4652,8 +4700,92 @@ def _maybe_stop_monitor(monitor_obj):
         pass
 
 
+# The top-level run's CountedGenes.Prepared, or None. Set in main().
+COUNTED_GENES_RUN = None
+
+
+def _fold_in_counted_genes(
+    args, output_prefix, quant_only, bam_filename, genome_fasta, num_total_reads
+):
+    """Count the reads masked as count-only genes and add them to the merged outputs.
+
+    Called once per run, on the merged files, by both the chunked and the unchunked path,
+    before the mismapping filter and the files derived from the gtf. Returns the ids of
+    the models added (empty when the mode is off).
+    """
+    if COUNTED_GENES_RUN is None:
+        return set()
+    import CountedGenesQuant
+
+    contigs = strand = region = None
+    if args.region:
+        m = re.search(
+            "^(\\S*[^\\+\\-])([\\+\\-])?:(\\d+)-(\\d+)$", args.region.replace(",", "")
+        )
+        contigs, strand = {m.group(1)}, m.group(2)
+        region = (int(m.group(3)), int(m.group(4)))
+    elif args.contig or args.restrict_to_chromosomes:
+        names, _restricted, strand = _resolve_contig_restriction(args, genome_fasta)
+        contigs = set(names)
+
+    tracking = next(
+        p
+        for p in (
+            f"{output_prefix}{_tracking_suffix()}",
+            f"{output_prefix}{_stale_tracking_suffix()}",
+        )
+        if os.path.exists(p)
+    )
+    result = CountedGenesQuant.fold_in(
+        COUNTED_GENES_RUN,
+        bam_filename,
+        genome_fasta,
+        num_total_reads,
+        f"{output_prefix}.quant.expr",
+        tracking,
+        gtf_path=None if quant_only else f"{output_prefix}.gtf",
+        gene_body_path=(
+            f"{output_prefix}{GeneBodyAssigner.gene_body_tracking_suffix()}"
+            if LRAA_Globals.config.get("gene_body_counts", False)
+            else None
+        ),
+        scope=(contigs, strand, region),
+    )
+
+    # Their rows in the read-assignment summary, ahead of a recomputed TOTAL.
+    summary = f"{output_prefix}.read_assignment.summary.tsv"
+    if os.path.exists(summary):
+        with tempfile.TemporaryDirectory(
+            prefix="lraa_counted_", dir=os.path.dirname(os.path.abspath(summary))
+        ) as wd:
+            parts = [os.path.join(wd, "run.tsv")]
+            with open(summary, "rt") as fh, open(parts[0], "wt") as ofh:
+                ofh.writelines(l for l in fh if not l.startswith("TOTAL\t"))
+            for i, ((contig, orient), stats) in enumerate(sorted(result.stats.items())):
+                if stats["reads"]:
+                    parts.append(os.path.join(wd, f"{i}.tsv"))
+                    _write_read_assignment_summary(
+                        parts[-1], contig, orient,
+                        {
+                            "reads_total": stats["reads"],
+                            "reads_kept_genome": stats["assigned"],
+                        },
+                    )
+                    with open(parts[-1], "rt") as fh:
+                        text = fh.read()
+                    with open(parts[-1], "wt") as ofh:
+                        ofh.write(text.replace("\nworker\t", "\ncounted_genes\t"))
+            _merge_read_assignment_summary_files(parts, summary)
+    return result.transcript_ids
+
+
 def _maybe_filter_mismappings(
-    gtf_path, quant_path, genome_fasta, tracking_path=None, gene_body_tracking_path=None
+    gtf_path,
+    quant_path,
+    genome_fasta,
+    tracking_path=None,
+    gene_body_tracking_path=None,
+    exempt_transcript_ids=None,
 ):
     """Post-merge, whole-genome alignment-mismapping filter (v0.40.0).
 
@@ -4736,6 +4868,7 @@ def _maybe_filter_mismappings(
                 gene_body_in=gene_body_tracking_path,
                 gene_body_out=gene_body_tmp,
                 num_total_reads=LRAA_Globals.config.get("num_total_reads"),
+                exempt_transcript_ids=exempt_transcript_ids,
             )
         os.replace(gtf_tmp, gtf_path)
         os.replace(quant_tmp, quant_path)
@@ -4775,6 +4908,7 @@ def _run_jobs_schedule_and_merge(
     DEBUG,
     INCLUDE_PRELIM_TRANSCRIPTS,
     VERBOSE=False,
+    counted_genes_fold_in=None,
 ):
     """Unified execution pipeline: schedule the flat work-unit queue, merge outputs,
     optional GTF/BED, resource summary, cleanup, and BAM tagging.
@@ -5232,8 +5366,8 @@ def _run_jobs_schedule_and_merge(
     _ensure_lraa_version_comment(track_out_fn)
 
     # Merge GTF and write BED in discovery mode
+    gtf_output_filename = f"{output_prefix}.gtf"
     if not quant_only:
-        gtf_output_filename = f"{output_prefix}.gtf"
         with open(gtf_output_filename, "wt") as gtf_out:
             _write_lraa_version_comment(gtf_out)
             for j in jobs:
@@ -5246,6 +5380,10 @@ def _run_jobs_schedule_and_merge(
                 if os.path.exists(gtf_tmp):
                     with open(gtf_tmp, "rt") as fh:
                         shutil.copyfileobj(fh, gtf_out)
+
+    counted_ids = counted_genes_fold_in() if counted_genes_fold_in else set()
+
+    if not quant_only:
 
         # Whole-genome alignment-mismapping filter, before BED/collapse so those
         # describe the filtered model set. TOP-LEVEL ONLY: a chunk worker runs
@@ -5261,6 +5399,7 @@ def _run_jobs_schedule_and_merge(
                 genome_fasta,
                 tracking_path=track_out_fn,
                 gene_body_tracking_path=gene_body_out_fn,
+                exempt_transcript_ids=counted_ids,
             )
 
         # BED for final GTF

@@ -1,7 +1,8 @@
 Unreleased (next version after v0.54.0; no version number yet)
 
-Single-cell workflow change. Apart from the PolyA change below, pooled (bulk and single-cell)
-LRAA outputs are unchanged; the cluster-guided single-cell outputs are gone.
+Single-cell workflow change. Apart from the PolyA change and the optional immune-gene counting
+below, pooled (bulk and single-cell) LRAA outputs are unchanged; the cluster-guided single-cell
+outputs are gone.
 
 - PolyA sites (changes discovery outputs): a read-derived PolyA site in A-rich genomic sequence,
   which the internal-priming check removes, is kept when a polyadenylation signal
@@ -12,6 +13,18 @@ LRAA outputs are unchanged; the cluster-guided single-cell outputs are gone.
   and polyA_IP_veto_spare_PAS_min_dominance. The reference reprieve (--polyA_known) still comes
   first; monoexonic models (where the check is deferred to transcript filtering) and sites from
   an input annotation are unaffected.
+
+- Immune genes can be counted apart from isoform analysis (config count_only_immune_genes, off by
+  default; workflow input of the same name). Immunoglobulin, T-cell receptor and MHC genes
+  recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
+  without the percent-identity floor, the intron limit or EM, then folded into the outputs. See
+  docs/count_only_immune_genes.md.
+- config organism (default human; mouse is also bundled) picks the rDNA sequence to mask and the MHC
+  gene names. Set to any other name, no rDNA is masked unless --rdna_mask_fasta is given. Runs that
+  do not set it behave as before.
+- An explicit --min_per_id is now kept under --HiFi.
+- Gene symbols: an LRAA gene overlapping several reference genes is named after the one holding most
+  of its reads, and an IG/TR constant gene goes before V, D and J segments.
 
 - Cluster-guided isoform discovery is removed: WDL/LRAA-cell_cluster_guided.wdl, the
   single_cell_pipe_mode = "cluster-guided" mode of LRAA-singlecell.wdl and its Dockstore entry.

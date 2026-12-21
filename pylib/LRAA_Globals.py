@@ -152,6 +152,33 @@ config = {
     # here so every consumer converges on one built-once mask without threading it
     # through every call site by hand.
     "rdna_mask_intervals": None,
+    # The organism, which picks the bundled rDNA sequence (RdnaMask) and the MHC gene
+    # names (CountedGenes): "human" or "mouse". Any other name is accepted; no rDNA is
+    # masked for it unless --rdna_mask_fasta gives its sequence.
+    "organism": "human",
+    #
+    ####################################
+    # count-only immune genes (pylib/CountedGenes.py, docs/count_only_immune_genes.md)
+    # Immunoglobulin, T-cell-receptor and MHC genes recognized in the annotation are
+    # masked from isoform identification and quantification, like rDNA, and their reads
+    # are counted separately, by exon overlap, with no identity floor, intron limit or
+    # EM; the counts are folded into the run's outputs. Needs an annotation.
+    "count_only_immune_genes": False,
+    # Annotation to recognize the genes in when --gtf is not it: the guide of a
+    # cluster-guided or final quant run is LRAA's own GTF. None: --gtf.
+    "count_only_genes_gtf": None,
+    # Further genes to count this way: names or gene ids, separated by spaces or commas.
+    "count_only_gene_names": None,
+    # aligned bases a read needs in a count-only gene's span to be taken out of the
+    # isoform analysis, and exonic bases it needs to be counted on a transcript
+    "counted_genes_min_overlap_bp": 50,
+    # fraction of a masked read's aligned bases that must be exonic to count it on a
+    # transcript; the rest (mostly intronic reads) go to the gene-body counts, if on
+    "counted_genes_min_exonic_frac": 0.5,
+    # NOT settings: the stranded mask BED and the intervals loaded from it, set once by
+    # the top-level run (and per chunk, in the chunk's coordinates, by ChunkedRun).
+    "counted_genes_mask_bed": None,
+    "counted_genes_mask_intervals": None,
     #
     ####################################
     # splice graph construction criteria

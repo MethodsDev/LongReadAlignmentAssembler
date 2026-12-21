@@ -55,6 +55,14 @@ workflow LRAA_singlecell_wf {
 
     # Single-nucleus mode; see LRAA.wdl sc_nucseq.
     Boolean sc_nucseq = false
+    # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in
+    # initial_annot_gtf are masked from isoform analysis and counted separately
+    # (docs/count_only_immune_genes.md). Needs initial_annot_gtf; in de novo runs,
+    # which have none, it does nothing.
+    Boolean count_only_immune_genes = false
+    # human, mouse, or another name: picks the MHC gene names and the rDNA sequence LRAA
+    # masks. No rDNA is masked for an organism other than human and mouse.
+    String organism = "human"
     Int min_features_nucseq = 1000
     Int min_features_nucseq_min_passing_cells = 200
     Float min_features_nucseq_min_passing_frac = 0.5
@@ -191,6 +199,11 @@ workflow LRAA_singlecell_wf {
         rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
         no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
         config_update_json = init_config_update_json,
+        # Immune genes are recognized in initial_annot_gtf, which is also the annotation
+        # every step masks them by (count_only_genes_gtf); de novo runs have none.
+        count_only_immune_genes = count_only_immune_genes && defined(initial_annot_gtf),
+        count_only_genes_gtf = initial_annot_gtf,
+        organism = organism,
         num_total_reads = num_total_reads,
         cell_barcode_tag = cell_barcode_tag,
         read_umi_tag = read_umi_tag,

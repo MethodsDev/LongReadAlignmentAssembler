@@ -739,6 +739,8 @@ class Pretty_alignment_manager:
             "min_mapping_quality": config["min_mapping_quality"],
             "min_per_id": config["min_per_id"],
             "max_intron_length": config["max_intron_length"],
+            # which reads are masked; the file name carries a digest of its content
+            "counted_genes_mask_bed": config.get("counted_genes_mask_bed"),
             "read_aln_gap_merge_int": Pretty_alignment.read_aln_gap_merge_int,
             "cell_barcode_tag": config["cell_barcode_tag"],
             "read_umi_tag": config["read_umi_tag"],

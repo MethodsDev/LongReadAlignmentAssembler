@@ -162,7 +162,8 @@ import time
 import pysam
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import CpuBudget  # noqa: E402  (path insert must precede the import)
+import CountedGenes  # noqa: E402  (path insert must precede the import)
+import CpuBudget  # noqa: E402
 import RdnaMask  # noqa: E402
 import Util_funcs  # noqa: E402
 import LRAA_Globals  # noqa: E402
@@ -3621,6 +3622,45 @@ def rebuild_chunk_record(plan, chunk_id, outdir):
 # ---------------------------------------------------------------- stages 4 + 5
 
 
+def chunk_counted_genes_mask(args, chunk):
+    """(mask BED in this chunk's coordinates or None, worker config JSON naming it).
+
+    The driver masks the count-only genes (pylib/CountedGenes.py) genome-wide; a worker
+    reads a mini contig, so it needs that mask cut and shifted to its own coordinates.
+    The path carries a digest of the BED's content and goes to the worker in its
+    --config_update file, whose name carries a digest too, so both the stage-5 sentinel
+    (argv) and the worker's own caches see a changed mask.
+    """
+    genome_bed = getattr(args, "counted_genes_mask_bed", None)
+    base_json = getattr(args, "worker_config_json", None)
+    if not genome_bed:
+        return None, base_json
+    manifest = chunk.get("manifest") or {}
+    mini = manifest.get("mini_contig_name") or chunk["chrom"]
+    bed = CountedGenes.shift_mask_bed(
+        genome_bed, chunk["chrom"], int(chunk["offset"]), mini,
+        os.path.join(chunk["dir"], "counted_genes_mask"),
+    )
+    overrides = {}
+    if base_json:
+        with open(base_json, "rt") as fh:
+            overrides = json.load(fh)
+    overrides["counted_genes_mask_bed"] = bed
+    payload = json.dumps(overrides, indent=2, sort_keys=True)
+    path = os.path.join(
+        chunk["dir"],
+        "worker_config_overrides.{}.json".format(
+            hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+        ),
+    )
+    # both orientations of a chunk may write it at once, with the same content
+    tmp = "{}.{}.tmp".format(path, threading.get_ident())
+    with open(tmp, "wt") as ofh:
+        ofh.write(payload)
+    os.replace(tmp, path)
+    return bed, path
+
+
 def resolve_oversimplify_for_chunk(args, chunk):
     """The ``--oversimplify`` value THIS chunk's stage-5 run should get, or None.
 
@@ -3658,6 +3698,7 @@ def lraa_cmd(
     cpu_budget,
     bam_for_priors=None,
     oversimplify=None,
+    worker_config_json=None,
 ):
     """One LRAA invocation. ``cpu_budget`` is this invocation's SHARE of the total.
 
@@ -3786,7 +3827,8 @@ def lraa_cmd(
     # have no flag at all), and because this list is exactly the allowlist that
     # silently omitted every threshold before: a new tunable added upstream now
     # arrives here without anyone remembering to extend this function.
-    worker_config_json = getattr(args, "worker_config_json", None)
+    if worker_config_json is None:
+        worker_config_json = getattr(args, "worker_config_json", None)
     if worker_config_json:
         cmd += ["--config_update", worker_config_json]
 
@@ -4206,6 +4248,7 @@ def _process_unit(
     steps = []
 
     uid = unit["sentinel_id"]
+    counted_mask_bed, worker_config_json = chunk_counted_genes_mask(args, chunk)
     sg_bam = unit.get("sg_bam")
     priors_bam = unit.get("priors_bam")
     if sg_bam:
@@ -4268,6 +4311,15 @@ def _process_unit(
                 cache_dir=os.path.join(cdir, "__rdna_mask_cache"),
             )
 
+        if counted_mask_bed:
+            # Only when set, so runs without it keep their sentinels.
+            upstream_token = chain_token(
+                "counted_genes_mask.{}".format(
+                    Util_funcs.file_identity_token(counted_mask_bed)
+                ),
+                upstream_token,
+            )
+
         norm_bam = unit["norm_bam"]
         quant_upstream_token = chain_token(
             # maxintron is passed to the normalizer below, so it decides these
@@ -4328,6 +4380,8 @@ def _process_unit(
         ]
         if rdna_mask_bed:
             norm_cmd += ["--rdna_mask_bed", rdna_mask_bed]
+        if counted_mask_bed:
+            norm_cmd += ["--counted_genes_mask_bed", counted_mask_bed]
         if ckpt.done(quant_upstream_token):
             steps.append(
                 {
@@ -4386,6 +4440,7 @@ def _process_unit(
         num_total_reads=num_total_reads,
         cpu_budget=cpu_budget,
         oversimplify=resolve_oversimplify_for_chunk(args, chunk),
+        worker_config_json=worker_config_json,
     )
     # Built BEFORE the sentinel because the sentinel is keyed on it. The old
     # key named the unit, the read denominator and --HiFi, so quant-only
@@ -6924,6 +6979,13 @@ def build_parser():
         "forwards an explicit allowlist that no threshold flag was ever on, so "
         "without this a chunked run silently used library defaults",
     )
+    parser.add_argument(
+        "--counted_genes_mask_bed",
+        default=None,
+        help="stranded BED, in genome coordinates, of the count-only gene spans whose "
+        "reads every chunk must leave out (pylib/CountedGenes.py). Passed by LRAA "
+        "--chunk, which counts those reads itself after the merge; this module does not",
+    )
 
     return parser
 
@@ -7004,6 +7066,25 @@ def default_args(**overrides):
     return args
 
 
+def refuse_standalone_counted_genes(args):
+    """This module alone cannot count the immune genes it would have to mask.
+
+    ``LRAA --chunk`` prepares the mask and counts the masked reads around this pipeline.
+    Run directly, as the by_chunk WDL scattering does, with a worker config that turns
+    the mode on, every worker would quietly ignore it.
+    """
+    path = getattr(args, "worker_config_json", None)
+    if not path:
+        return
+    with open(path, "rt") as fh:
+        if json.load(fh).get("count_only_immune_genes"):
+            raise PipelineError(
+                "count_only_immune_genes is not supported by the standalone chunk "
+                "pipeline (WDL scattering by_chunk); run LRAA itself, or scatter "
+                "by_chromosome"
+            )
+
+
 def main(argv=None):
 
     args = parse_args(argv)
@@ -7011,6 +7092,7 @@ def main(argv=None):
     # with a config it already resolved -- so it is where a directly-invoked
     # run's own --HiFi has to reach the config.
     apply_standalone_hifi_preset(args)
+    refuse_standalone_counted_genes(args)
     return run(args)
 
 

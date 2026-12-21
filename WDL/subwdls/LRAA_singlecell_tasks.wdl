@@ -1255,6 +1255,8 @@ task build_rdna_mask_bed {
     # bundled cassette), as a bed of the regions whose alignments LRAA discards.
     input {
         File genome
+        # human or mouse (the bundled cassettes); another name masks no rDNA.
+        String organism = "human"
         String docker
         Int cpu = 4
         Int memoryGB = 24
@@ -1297,7 +1299,7 @@ task build_rdna_mask_bed {
             echo "build_rdna_mask_bed.py not in this image (LRAA < v0.54.0): no rdna_mask_bed output" >&2
             exit 0
         fi
-        build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu}
+        build_rdna_mask_bed.py --genome ~{genome} --output rdna_mask.bed --CPU ~{cpu} ~{if organism != "human" then "--organism " + organism else ""}
     >>>
     output {
         File? rdna_mask_bed = "rdna_mask.bed"

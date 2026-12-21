@@ -60,7 +60,9 @@ def _apply_hifi_config_overrides(config, args):
     # Enable TSS/PolyA by default in HiFi, but respect user-specified disabling flags
     config["infer_TSS"] = False if args.no_infer_TSS else True
     config["infer_PolyA"] = False if args.no_infer_PolyA else True
-    config["min_per_id"] = LRAA_Globals.HIFI_MIN_PER_ID
+    # An explicit --min_per_id wins: the preset used to overwrite it without a word.
+    if "min_per_id" not in (getattr(args, "user_specified_dests", None) or set()):
+        config["min_per_id"] = LRAA_Globals.HIFI_MIN_PER_ID
     config["rescue_unassigned_max_indel_length"] = 10
     config["max_exon_spur_length"] = 13
     config["fracture_splice_graph_at_input_transcript_bounds"] = True

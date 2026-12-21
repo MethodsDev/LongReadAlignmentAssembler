@@ -45,6 +45,22 @@ _DEFAULT_CLASS_CODE_PRIORITY: Dict[str, int] = {
 _ANTISENSE_CLASS_CODES = frozenset({"s", "x"})
 
 
+def read_ig_tr_segment_kinds(gtf_filename: str) -> Dict[str, str]:
+    """reference gene id -> "constant" or "segment" (V, D, J), from the GENCODE/Ensembl
+    biotypes IG_C_gene, TR_V_gene, ... Empty for an annotation without them."""
+
+    kinds = {}
+    with open(gtf_filename, "rt") as fh:
+        for line in fh:
+            if line.startswith("#") or ("IG_" not in line and "TR_" not in line):
+                continue
+            m = re.search(r'\bgene_(?:bio)?type "(?:IG|TR)_([A-Z]+)_gene"', line)
+            gene_id = re.search(r'\bgene_id "([^"]+)"', line)
+            if m and gene_id:
+                kinds[gene_id.group(1)] = "constant" if m.group(1) == "C" else "segment"
+    return kinds
+
+
 def get_default_class_code_priority() -> Dict[str, int]:
     """Return a copy of the default class code priorities."""
 
@@ -55,6 +71,8 @@ def parse_gffcompare_mappings(
     gffcompare_tracking_filename: str,
     class_code_priority: Optional[Dict[str, int]] = None,
     disallowed_class_codes: Optional[frozenset] = None,
+    transcript_read_counts: Optional[Dict[str, float]] = None,
+    ig_tr_segment_kinds: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Tuple[str, str]]:
     """Parse gffcompare tracking output into target-id → (ref_gene_id, ref_trans_id).
 
@@ -64,6 +82,18 @@ def parse_gffcompare_mappings(
     Strand-aware: assignments whose class code is in `disallowed_class_codes`
     (default: the opposite-strand antisense codes 's' and 'x') are skipped, so a
     gene's symbol is never applied to a transcript on the other strand.
+
+    transcript_read_counts (target transcript id -> reads): a target GENE then takes the
+    reference gene holding most of its reads, each transcript counting for the reference
+    gene it matches. One LRAA gene can span several reference genes, and by class code
+    alone a model without a single read could name it. Only transcripts sharing exonic
+    structure with the reference (class codes up to "o") count; a gene where none of those
+    has reads keeps the class code choice. Transcript ids are unaffected.
+
+    ig_tr_segment_kinds (read_ig_tr_segment_kinds): with read counts, an immunoglobulin or
+    T cell receptor constant gene that has reads names the gene before any V, D or J segment
+    does. A J segment spliced to the constant gene matches the J annotation, so on reads
+    alone IGKC would be called IGKJ1.
     """
 
     if class_code_priority is None:
@@ -75,6 +105,7 @@ def parse_gffcompare_mappings(
     logger.info("-parsing gffcompare output: %s", gffcompare_tracking_filename)
 
     mappings: Dict[str, Tuple[str, str, int]] = {}
+    gene_to_transcripts: Dict[str, Dict[str, None]] = {}  # ordered, as listed
 
     def get_priority(code: str) -> int:
         return class_code_priority.get(code, 100)
@@ -133,11 +164,43 @@ def parse_gffcompare_mappings(
 
                 target_gene_id = fields[0]
                 target_trans_id = fields[1]
+                gene_to_transcripts.setdefault(target_gene_id, {})[target_trans_id] = None
 
                 consider_assignment(target_gene_id, ref_gene_id, ref_trans_id, priority)
                 consider_assignment(
                     target_trans_id, ref_gene_id, ref_trans_id, priority
                 )
+
+    if transcript_read_counts:
+        num_renamed = 0
+        for target_gene_id, target_trans_ids in gene_to_transcripts.items():
+            # reference gene -> [reads, sort key of its best transcript, that one's match]
+            support: Dict[str, list] = {}
+            for target_trans_id in target_trans_ids:
+                reads = transcript_read_counts.get(target_trans_id, 0.0)
+                match = mappings.get(target_trans_id)
+                if reads <= 0 or match is None or match[2] > get_priority("o"):
+                    continue
+                entry = support.setdefault(match[0], [0.0, None, None])
+                entry[0] += reads
+                if entry[1] is None or (match[2], -reads) < entry[1]:
+                    entry[1], entry[2] = (match[2], -reads), match
+            if not support:
+                continue
+            # most reads; then class code, then id, so ties don't follow file order
+            kinds = ig_tr_segment_kinds or {}
+            candidates = set(support)
+            if any(kinds.get(g) == "constant" for g in support):
+                candidates = {g for g in support if kinds.get(g) != "segment"}
+            best = min(candidates, key=lambda g: (-support[g][0], support[g][1], g))
+            if mappings[target_gene_id][0] != best:
+                num_renamed += 1
+                mappings[target_gene_id] = support[best][2]
+        logger.info(
+            "-%d of %d genes named by read support rather than class code alone",
+            num_renamed,
+            len(gene_to_transcripts),
+        )
 
     # Strip priority metadata before returning
     return {

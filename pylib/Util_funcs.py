@@ -8,6 +8,7 @@ import string
 import time
 import pysam
 import LRAA_Globals
+import CountedGenes
 import RdnaMask
 from hashlib import blake2s
 
@@ -448,49 +449,12 @@ def transcribed_strand(read):
     return flipped if ts_flip_is_corroborated(read, flipped, contig_seq_str) else aligned
 
 
-def quant_discard_reason(
-    read,
-    contig_strand=None,
-    max_intron_length=None,
-    min_mapping_quality=None,
-    min_per_id=None,
-    rdna_mask=None,
-):
-    """Why quantification would discard this alignment, or None if it keeps it.
+def alignment_class_discard_reason(read, contig_strand, min_mapping_quality):
+    """The part of quant_discard_reason that asks only what KIND of record this is.
 
-    The full retention policy Bam_alignment_extractor applies, in one callable
-    place.  Reasons are the keys its discard counter uses, so a caller can report
-    them in the same vocabulary.
-
-    This exists because the policy was previously only expressed inline inside the
-    extractor's fetch loop, which meant nothing else could ask the question and
-    every other consumer reimplemented an approximation instead.  Cut selection's
-    ``retained_for_extraction`` is a deliberate superset -- it omits mapping
-    quality and percent identity, which is sound for BOUNDING the cost of a cut,
-    since over-counting only biases toward safer positions.  It is not sound for
-    naming the alignments quantification will actually use: a read this predicate
-    rejects is one no downstream stage ever sees, so attributing anything to it is
-    a false positive.
-
-    Percent identity is cheap here -- CIGAR stats plus the NM/nM tag, no sequence
-    -- so there is no cost argument for leaving it out.
-
-    ``rdna_mask`` follows the same "None reads the config default" convention as
-    every other threshold here: None looks up ``config["rdna_mask_intervals"]``,
-    the {contig: IntervalTree} RdnaMask.build_rdna_mask_bed populates at startup
-    (or None, when masking found nothing or was disabled), rather than requiring
-    every caller to thread it through explicitly. See RdnaMask.read_overlaps_mask.
+    Shared with the count-only gene counter (CountedGenesQuant), which takes the reads
+    that pass this and then fail on the mask, and applies none of the later tests.
     """
-
-    if max_intron_length is None:
-        max_intron_length = LRAA_Globals.config["max_intron_length"]
-    if min_mapping_quality is None:
-        min_mapping_quality = int(LRAA_Globals.config["min_mapping_quality"])
-    if min_per_id is None:
-        min_per_id = LRAA_Globals.config["min_per_id"]
-    if rdna_mask is None:
-        rdna_mask = LRAA_Globals.config.get("rdna_mask_intervals")
-
     if read.is_unmapped:
         return "unmapped"
     if read.reference_id < 0:
@@ -521,8 +485,69 @@ def quant_discard_reason(
         return "supplementary"
     if read.is_secondary:
         return "secondary"
+    return None
+
+
+def quant_discard_reason(
+    read,
+    contig_strand=None,
+    max_intron_length=None,
+    min_mapping_quality=None,
+    min_per_id=None,
+    rdna_mask=None,
+    counted_genes_mask=None,
+):
+    """Why quantification would discard this alignment, or None if it keeps it.
+
+    The full retention policy Bam_alignment_extractor applies, in one callable
+    place.  Reasons are the keys its discard counter uses, so a caller can report
+    them in the same vocabulary.
+
+    This exists because the policy was previously only expressed inline inside the
+    extractor's fetch loop, which meant nothing else could ask the question and
+    every other consumer reimplemented an approximation instead.  Cut selection's
+    ``retained_for_extraction`` is a deliberate superset -- it omits mapping
+    quality and percent identity, which is sound for BOUNDING the cost of a cut,
+    since over-counting only biases toward safer positions.  It is not sound for
+    naming the alignments quantification will actually use: a read this predicate
+    rejects is one no downstream stage ever sees, so attributing anything to it is
+    a false positive.
+
+    Percent identity is cheap here -- CIGAR stats plus the NM/nM tag, no sequence
+    -- so there is no cost argument for leaving it out.
+
+    ``rdna_mask`` follows the same "None reads the config default" convention as
+    every other threshold here: None looks up ``config["rdna_mask_intervals"]``,
+    the {contig: IntervalTree} RdnaMask.build_rdna_mask_bed populates at startup
+    (or None, when masking found nothing or was disabled), rather than requiring
+    every caller to thread it through explicitly. See RdnaMask.read_overlaps_mask.
+
+    ``counted_genes_mask`` likewise defaults to ``config["counted_genes_mask_intervals"]``:
+    the spans of the count-only genes, whose reads are counted apart from isoform
+    quantification (pylib/CountedGenes.py). Checked before the long-intron and identity
+    tests, so a read of those genes is never reported, or offered to rescue, as either.
+    """
+
+    if max_intron_length is None:
+        max_intron_length = LRAA_Globals.config["max_intron_length"]
+    if min_mapping_quality is None:
+        min_mapping_quality = int(LRAA_Globals.config["min_mapping_quality"])
+    if min_per_id is None:
+        min_per_id = LRAA_Globals.config["min_per_id"]
+    if rdna_mask is None:
+        rdna_mask = LRAA_Globals.config.get("rdna_mask_intervals")
+    if counted_genes_mask is None:
+        counted_genes_mask = LRAA_Globals.config.get("counted_genes_mask_intervals")
+
+    reason = alignment_class_discard_reason(read, contig_strand, min_mapping_quality)
+    if reason is not None:
+        return reason
     if rdna_mask and RdnaMask.read_overlaps_mask(read, rdna_mask):
         return "rdna_masked"
+    if counted_genes_mask and CountedGenes.read_is_masked(
+        read, contig_strand or transcribed_strand(read), counted_genes_mask
+    ):
+        return "counted_gene"
     if has_disqualifying_long_intron(read, max_intron_length):
         return "long_intron"
     # Cheap CIGAR shape test first; only the small minority of alignments whose
@@ -795,6 +820,7 @@ def splice_graph_norm_cache_stem(
     window_origin,
     scope,
     rdna_mask_bed,
+    counted_genes_mask_bed=None,
 ):
     """Name for a normalized bam and its work directory.
 
@@ -854,6 +880,9 @@ def splice_graph_norm_cache_stem(
     state must not be reused under another. "none" rather than omitted, for the
     same reason window_origin renders "none": a caller that forgot to pass a
     real path must not collide with one that legitimately has no mask.
+
+    ``counted_genes_mask_bed`` (CountedGenes) decides the same thing. It is the one
+    optional field: it is named only when set, so runs without it keep their names.
     """
     if scope is None:
         scope_token = "none"
@@ -890,7 +919,14 @@ def splice_graph_norm_cache_stem(
         # at 0, and collapsing the two here would let them share one cached bam.
         ("none" if window_origin is None else int(window_origin)),
         scope_token,
-        ("none" if rdna_mask_bed is None else file_identity_token(rdna_mask_bed)),
+        (
+            "none" if rdna_mask_bed is None else file_identity_token(rdna_mask_bed)
+        )
+        + (
+            ".counted{}".format(file_identity_token(counted_genes_mask_bed))
+            if counted_genes_mask_bed
+            else ""
+        ),
         file_identity_token(source_bam),
     )
 

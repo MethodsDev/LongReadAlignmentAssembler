@@ -23,3 +23,11 @@ annotates only the small mature-rRNA fragments (e.g. `5.8S`) as genes at these
 positions, leaving the much larger 18S/28S/spacer footprint unannotated and
 therefore unmaskable by GTF biotype alone. Sequence homology to the repeat unit,
 not genome annotation, is what actually identifies these reads.
+
+## `mouse_rDNA_cassette.fa`
+
+The mouse ribosomal DNA complete repeating unit, GenBank
+[BK000964.3](https://www.ncbi.nlm.nih.gov/nuccore/BK000964.3), 45,306 bp. Used instead of
+the human one when config `organism` is `mouse`
+(`--config_update '{"organism": "mouse"}'`). For any other organism no rDNA is masked
+unless `--rdna_mask_fasta` supplies its sequence.
