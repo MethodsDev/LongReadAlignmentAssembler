@@ -509,20 +509,46 @@ def recompute_quant_file(quant_in, quant_out, drop_set, result, num_total_reads=
 # ---------------------------------------------------------------------------
 # gene-body sidecar
 # ---------------------------------------------------------------------------
-def correct_gene_body_tracking(gb_in, gb_out, result):
-    """Apply the re-split to the gene-body sidecar's source=isoform rows.
+def genes_fully_removed(gene_of_transcript, drop_set):
+    """Genes every one of whose isoforms is in drop_set.
 
-    Those rows are per-(read, gene) sums of the read's tracking rows
+    gene_of_transcript: {transcript_id: gene_id} over ALL models of the filtered GTF (a
+    gene keeps its gene-body rows while any model of it survives, reads or not).
+    """
+    drop_set = set(drop_set)
+    survives = defaultdict(bool)
+    for tid, gene in gene_of_transcript.items():
+        survives[gene] |= tid not in drop_set
+    return {g for g, alive in survives.items() if not alive}
+
+
+def correct_gene_body_tracking(gb_in, gb_out, result, removed_genes=None):
+    """Apply the re-split to the gene-body sidecar.
+
+    source=isoform rows are per-(read, gene) sums of the read's tracking rows
     (GeneBodyRecorder.record_isoform), so for an affected read each gene's frac moves by
     the change in that gene's tracking sum; a gene left with no surviving isoform row for
     the read loses its row, and n_genes is reduced to match. A read made unassigned loses
     all its isoform rows. It is NOT re-placed by the gene-body rules: that needs the
-    alignment, which is not here. Rows of other sources, comments, the header and the
-    #strand_check lines pass through verbatim.
+    alignment, which is not here.
 
-    Returns a stats dict.
+    removed_genes: genes the filter removed ALL isoforms of (genes_fully_removed). Their
+    rows of every other source (gene_body:*, the intronic / unassigned placements) are
+    dropped too, so such a gene is in no gene-body (gene_full, spliced, unspliced,
+    ambiguous) matrix, consistent with the isoform outputs. A read that had such rows on
+    other genes as well keeps its total there (rescaled, n_genes reduced); a read whose
+    every such row was on removed genes loses them. These rows are written after the
+    others, as the tracking re-split does with its rows.
+
+    Rows of other sources otherwise, comments, the header and the #strand_check lines
+    pass through verbatim. Returns a stats dict.
     """
-    stats = dict(rows_in=0, rows_changed=0, rows_removed=0)
+    stats = dict(
+        rows_in=0, rows_changed=0, rows_removed=0,
+        gene_body_rows_removed=0, gene_body_rows_rescaled=0, gene_body_reads_unassigned=0,
+        genes_removed=len(removed_genes or ()),
+    )
+    removed_genes = set(removed_genes or ())
     gz = is_gzipped(gb_in)
     rg_old, rg_new = result.read_gene_old, result.read_gene_new
 
@@ -532,6 +558,30 @@ def correct_gene_body_tracking(gb_in, gb_out, result):
         new = rg_new.get(read, {})
         dropped_genes[read] = {g for g in old if g not in new}
 
+    def _columns(header):
+        idx = {n: i for i, n in enumerate(header)}
+        for c in ("gene_id", "read_name", "frac_assigned", "source", "n_genes"):
+            if c not in idx:
+                raise RuntimeError(f"gene-body tracking {gb_in} lacks column {c}")
+        return idx
+
+    # pass 1 (only with removed genes): reads with a non-isoform row on one of them
+    affected = set()
+    if removed_genes:
+        header = None
+        with open_text_in(gb_in) as fh:
+            for line in fh:
+                if line.startswith("#") or not line.strip():
+                    continue
+                f = line.rstrip("\r\n").split("\t")
+                if header is None:
+                    header = f
+                    idx = _columns(header)
+                    continue
+                if f[idx["source"]] != "isoform" and f[idx["gene_id"]] in removed_genes:
+                    affected.add(f[idx["read_name"]])
+
+    held = {}
     header = None
     with open_text_in(gb_in) as fh, _TextOut(gb_out, gz) as ofh:
         for line in fh:
@@ -540,10 +590,7 @@ def correct_gene_body_tracking(gb_in, gb_out, result):
                 continue
             if header is None:
                 header = line.rstrip("\r\n").split("\t")
-                idx = {n: i for i, n in enumerate(header)}
-                for c in ("gene_id", "read_name", "frac_assigned", "source", "n_genes"):
-                    if c not in idx:
-                        raise RuntimeError(f"gene-body tracking {gb_in} lacks column {c}")
+                idx = _columns(header)
                 i_g, i_r, i_f = idx["gene_id"], idx["read_name"], idx["frac_assigned"]
                 i_s, i_n = idx["source"], idx["n_genes"]
                 ofh.write(line)
@@ -551,7 +598,13 @@ def correct_gene_body_tracking(gb_in, gb_out, result):
             stats["rows_in"] += 1
             f = line.rstrip("\r\n").split("\t")
             read = f[i_r]
-            if f[i_s] != "isoform" or read not in rg_old or f[i_g] not in rg_old[read]:
+            if f[i_s] != "isoform":
+                if read in affected:
+                    held.setdefault(read, []).append(f)
+                    continue
+                ofh.write(line)
+                continue
+            if read not in rg_old or f[i_g] not in rg_old[read]:
                 ofh.write(line)
                 continue
             gene = f[i_g]
@@ -566,6 +619,28 @@ def correct_gene_body_tracking(gb_in, gb_out, result):
                 pass
             stats["rows_changed"] += 1
             ofh.write("\t".join(f) + "\n")
+
+        for read, rows in held.items():
+            # one read can carry rows of more than one source (rare); each source is
+            # one placement of the read and is rescaled on its own
+            by_source = defaultdict(list)
+            for f in rows:
+                by_source[f[i_s]].append(f)
+            for _src, src_rows in by_source.items():
+                keep = [f for f in src_rows if f[i_g] not in removed_genes]
+                stats["gene_body_rows_removed"] += len(src_rows) - len(keep)
+                if not keep:
+                    stats["gene_body_reads_unassigned"] += 1
+                    continue
+                old_total = sum(float(f[i_f]) for f in src_rows)
+                keep_total = sum(float(f[i_f]) for f in keep)
+                scale = old_total / keep_total if keep_total > 0 else 1.0
+                for f in keep:
+                    f = list(f)
+                    f[i_f] = "{:.6f}".format(float(f[i_f]) * scale)
+                    f[i_n] = str(len(keep))
+                    stats["gene_body_rows_rescaled"] += 1
+                    ofh.write("\t".join(f) + "\n")
     return stats
 
 
@@ -585,6 +660,7 @@ def apply_to_outputs(
     gene_body_in=None,
     gene_body_out=None,
     num_total_reads=None,
+    removed_genes=None,
 ):
     """Correct tracking (and optionally quant.expr and the gene-body sidecar).
 
@@ -606,7 +682,9 @@ def apply_to_outputs(
                 tracking_in,
             )
     if gene_body_in and gene_body_out:
-        stats["gene_body"] = correct_gene_body_tracking(gene_body_in, gene_body_out, result)
+        stats["gene_body"] = correct_gene_body_tracking(
+            gene_body_in, gene_body_out, result, removed_genes=removed_genes
+        )
     return result, stats
 
 
@@ -629,6 +707,15 @@ def log_summary(result, stats, label=""):
         msg += "; gene-body sidecar: {} rows changed, {} rows removed".format(
             gb["rows_changed"], gb["rows_removed"]
         )
+        if gb.get("genes_removed"):
+            msg += (
+                "; {} gene(s) lost every isoform: {} of their gene-body rows removed, {} "
+                "rows of the same reads on other genes rescaled, {} reads left with no "
+                "gene-body row".format(
+                    gb["genes_removed"], gb["gene_body_rows_removed"],
+                    gb["gene_body_rows_rescaled"], gb["gene_body_reads_unassigned"],
+                )
+            )
     logger.info(
         "alignment-mismapping filter%s: %s",
         (" [" + label + "]") if label else "",

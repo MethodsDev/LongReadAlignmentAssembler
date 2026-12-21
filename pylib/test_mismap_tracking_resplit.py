@@ -453,3 +453,46 @@ def test_wdl_filter_task_corrects_tracking_and_feeds_outputs():
     task = next(t for t in doc.tasks if t.name == "alignment_mismapping_filter")
     assert "--quant_tracking" in str(task.command)
     assert {o.name for o in task.outputs} >= {"filteredQuantTracking", "filteredGeneBodyTracking"}
+
+
+def test_genes_fully_removed():
+    assert MTR.genes_fully_removed(TX, DROP) == set()          # gA, gC keep a model
+    assert MTR.genes_fully_removed(TX, DROP | {"C2"}) == {"gC"}
+
+
+def test_gene_body_rows_of_a_fully_removed_gene_go(tmp_path):
+    """User rule (2026-12-21): a gene whose every isoform the filter removed loses its
+    gene-body rows of every source, so it is in no gene_full / sc gene matrix. A read it
+    shared with another gene keeps its total there."""
+    drop = DROP | {"C2"}                                       # gC has no model left
+    tin = str(tmp_path / "in.tracking.gz")
+    _write_tracking(tin, True)
+    res = MTR.resplit_tracking(tin, str(tmp_path / "out.tracking.gz"), drop)
+
+    gb_header = ["gene_id", "read_name", "frac_assigned", "splice_class", "source",
+                 "n_genes", "aligned_bp", "exonic_bp", "intronic_bp"]
+    gb_in = str(tmp_path / "in.gene_body.tracking")
+    lines = ["\t".join(gb_header),
+             "gC\tr20\t1.000000\tU\tgene_body:no_path\t1\t100\t0\t100",       # only gC
+             "gA\tr21\t0.500000\tU\tgene_body:no_path\t2\t100\t0\t100",       # shared
+             "gC\tr21\t0.500000\tU\tgene_body:no_path\t2\t100\t0\t100",
+             "gB\tr22\t1.000000\tU\tgene_body:no_path\t1\t100\t0\t100"]       # untouched
+    with open(gb_in, "wt") as fh:
+        fh.write("\n".join(lines) + "\n")
+    gb_out = str(tmp_path / "out.gene_body")
+    stats = MTR.correct_gene_body_tracking(
+        gb_in, gb_out, res, removed_genes=MTR.genes_fully_removed(TX, drop))
+    with open(gb_out) as fh:
+        out = fh.read().splitlines()
+    assert not [l for l in out[1:] if l.startswith("gC\t")]
+    assert "gB\tr22\t1.000000\tU\tgene_body:no_path\t1\t100\t0\t100" in out
+    assert "gA\tr21\t1.000000\tU\tgene_body:no_path\t1\t100\t0\t100" in out
+    assert stats["genes_removed"] == 1
+    assert stats["gene_body_rows_removed"] == 2
+    assert stats["gene_body_reads_unassigned"] == 1
+
+    # without removed_genes the old behaviour stands: non-isoform rows pass through
+    gb_out2 = str(tmp_path / "out2.gene_body")
+    MTR.correct_gene_body_tracking(gb_in, gb_out2, res)
+    with open(gb_out2) as fh:
+        assert fh.read().splitlines()[1:] == lines[1:]

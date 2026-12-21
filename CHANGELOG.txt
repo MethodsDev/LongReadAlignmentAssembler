@@ -56,7 +56,9 @@ outputs are gone.
   mismap_resplit_tracking (default true). mergedQuantTracking / mergedGeneBodyTracking are the
   corrected copies, and single-cell mode builds its cell matrices from them (per-contig shard
   matrices are then built after the filter, util/apply_mismapping_filter_to_tracking.py), so the
-  gtf, quant.expr, tracking and cell matrices agree.
+  gtf, quant.expr, tracking and cell matrices agree. A gene whose every isoform was removed also
+  loses its gene-body rows of every source, so it is in no gene-body (gene_full, spliced,
+  unspliced, ambiguous) matrix.
 - WDL/LRAA-singlecell.wdl stays for one release as a deprecated wrapper over LRAA.wdl with
   single_cell = true. It takes the former inputs and writes the former init_* outputs (and
   filtered_*, seurat_*, incl_gene_symbols_*, rdna_mask_bed). single_cell_pipe_mode =

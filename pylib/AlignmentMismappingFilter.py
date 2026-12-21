@@ -599,6 +599,9 @@ def run_mismapping_filter(
             result, stats = MTR.apply_to_outputs(
                 drop_set, tracking_in, tracking_out,
                 gene_body_in=gene_body_in, gene_body_out=gene_body_out,
+                removed_genes=MTR.genes_fully_removed(
+                    {tid: v["gene_id"] for tid, v in info.items()}, drop_set
+                ),
             )
             survivors, stats["quant"] = MTR.recompute_quant_rows(
                 fieldnames, rows, drop_set, result, num_total_reads=num_total_reads

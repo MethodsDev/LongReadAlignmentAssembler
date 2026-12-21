@@ -104,6 +104,10 @@ is sent to the gene the filter blames (a mirror read carries a wrong-strand
 splice). The gene-body sidecar (`gene_body_counts`) gets the same correction on
 its `source=isoform` rows; a read made unassigned loses those rows and is not
 re-placed by the gene-body rules (that needs the alignment).
+A gene whose every isoform the filter removed also loses its gene-body rows of every
+other source (the intronic and unassigned placements), so it is in no gene-body
+matrix (`gene_full`, spliced, unspliced, ambiguous) either; a read such a row shared
+with another gene keeps its total on that gene.
 
 The tracking is streamed in two passes (pass 1 finds the affected reads and sums
 `frac_assigned` per isoform; pass 2 copies everything else verbatim). Affected
