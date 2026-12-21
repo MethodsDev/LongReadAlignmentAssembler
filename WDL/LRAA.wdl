@@ -129,8 +129,10 @@ workflow LRAA_wf {
         # are masked from isoform analysis and counted separately (LRAA config
         # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
         # is the reference annotation to recognize them in, for a run whose annot_gtf is
-        # LRAA's own output. organism (human, mouse, or another name) picks the MHC gene
-        # names and the rDNA sequence LRAA masks.
+        # LRAA's own output. With no annotation at all (de novo), LRAA uses the gene set
+        # bundled for the organism (human: GRCh38), refused for another assembly.
+        # organism (human, mouse, or another name) picks the MHC gene names, the bundled
+        # immune gene set and the rDNA sequence LRAA masks.
         Boolean count_only_immune_genes = false
         File? count_only_genes_gtf
         String organism = "human"

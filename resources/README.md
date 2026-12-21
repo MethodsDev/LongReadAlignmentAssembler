@@ -31,3 +31,18 @@ The mouse ribosomal DNA complete repeating unit, GenBank
 the human one when config `organism` is `mouse`
 (`--config_update '{"organism": "mouse"}'`). For any other organism no rDNA is masked
 unless `--rdna_mask_fasta` supplies its sequence.
+
+## `human_count_only_genes.GRCh38.gtf.gz`
+
+The count-only immune genes of GENCODE v47 (Ensembl 113, GRCh38): the IG and TR genes and
+pseudogenes, the other genes inside the IG/TR locus spans, and the MHC genes LRAA counts
+apart from isoform analysis (docs/count_only_immune_genes.md), with all their transcript and
+exon lines. Used when `count_only_immune_genes` is on and the run has no annotation (de novo)
+and config `organism` is `human`. The header records the assembly and the contig lengths, which
+LRAA checks against `--genome`. Built with
+
+    util/misc/build_count_only_genes_bundle.py --gtf gencode.v47.annotation.gtf \
+        --genome_fai GRCh38_no_alt.fa.fai --organism human --assembly GRCh38 \
+        --source "GENCODE v47 (Ensembl 113)" --output resources/human_count_only_genes.GRCh38.gtf.gz
+
+which checks that the bundle gives the same masks and counted models as the full annotation.

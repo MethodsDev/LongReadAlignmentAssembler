@@ -7,8 +7,10 @@ Off by default. Turn it on with
 --config_update '{"count_only_immune_genes": true, "organism": "mouse"}'
 ```
 
-or, in the workflows, with the inputs `count_only_immune_genes` and `organism`. It needs an
-annotation: `--gtf` in reference-guided or quant-only runs.
+or, in the workflows, with the inputs `count_only_immune_genes` and `organism`. The genes are
+recognized in the run's annotation (`--gtf`, or `count_only_genes_gtf`). A run with no
+annotation (de novo) uses the gene set bundled for the organism (see "Runs without an
+annotation").
 
 ## Why
 
@@ -75,6 +77,25 @@ those are on. `read_assignment.summary.tsv` has a `counted_genes` row per contig
 the masked and the counted reads. The single-cell collated summary
 (`*.read_assignment.summary.collated.tsv`) keeps them as rows of level `counted_genes`.
 
+## Runs without an annotation
+
+With no `--gtf` and no `count_only_genes_gtf`, LRAA uses the gene set bundled for config
+`organism` (`count_only_genes_builtin`, on by default):
+
+- human: `resources/human_count_only_genes.GRCh38.gtf.gz`, the IG/TR genes and pseudogenes,
+  the genes inside the IG/TR locus spans and the MHC genes of GENCODE v47 (GRCh38), with all
+  their transcripts. It gives the same masks and counted models as the full annotation.
+- no other organism has one yet; give an annotation in `count_only_genes_gtf`.
+
+The bundle is in GRCh38 coordinates and records its contig lengths. A genome with one of its
+contigs at another length (another assembly) stops the run with an error; a genome with none
+of its contigs masks nothing, with a warning. Rebuild a bundle with
+`util/misc/build_count_only_genes_bundle.py`.
+
+Config `organism` selects the bundled rDNA sequence (`RdnaMask.RDNA_CASSETTE_FASTA_BY_ORGANISM`),
+the MHC gene names (`count_only_mhc_gene_names`) and this gene set
+(`CountedGenes.BUNDLED_GENES_GTF_BY_ORGANISM`) together.
+
 ## What the output contains
 
 - Quant-only: every annotated transcript of these genes that is in `--gtf`, with zero counts
@@ -108,9 +129,6 @@ warns and masks no rDNA unless `--rdna_mask_fasta` gives its sequence.
 - The differential-usage scripts do not skip the counted genes yet: drop transcripts tagged
   `counted_gene` from their results.
 - Not available with the standalone chunk pipeline (`scattering = by_chunk`).
-- De novo runs have no annotation, so nothing is recognized and nothing is masked, unless
-  `count_only_genes_gtf` names the reference annotation. There is no built-in list of locus
-  coordinates.
 - The locus spans need the reference annotation: an LRAA GTF names only the segments that had
   reads, so its tagged models are masked by their own spans. Give the reference in
   `count_only_genes_gtf` when `--gtf` is LRAA's own output (the single-cell workflow does).

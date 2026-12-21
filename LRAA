@@ -2475,15 +2475,21 @@ def main():
     if os.environ.get(ChunkedRun.WORKER_ENV):
         CountedGenes.activate_mask(LRAA_Globals.config["counted_genes_mask_bed"])
     elif CountedGenes.enabled():
-        COUNTED_GENES_RUN = CountedGenes.prepare(
-            input_gtf,
-            LRAA_Globals.config["count_only_genes_gtf"],
-            QUANT_ONLY,
-            os.path.join(
-                os.path.dirname(os.path.abspath(output_prefix)),
-                "__{}.counted_genes".format(_safe_token(os.path.basename(output_prefix))),
-            ),
-        )
+        with pysam.FastaFile(genome_fasta_filename) as _fa:
+            _genome_lengths = dict(zip(_fa.references, _fa.lengths))
+        try:
+            COUNTED_GENES_RUN = CountedGenes.prepare(
+                input_gtf,
+                LRAA_Globals.config["count_only_genes_gtf"],
+                QUANT_ONLY,
+                os.path.join(
+                    os.path.dirname(os.path.abspath(output_prefix)),
+                    "__{}.counted_genes".format(_safe_token(os.path.basename(output_prefix))),
+                ),
+                genome_lengths=_genome_lengths,
+            )
+        except CountedGenes.BundleAssemblyMismatch as e:
+            sys.exit("Error, count_only_immune_genes: {}".format(e))
         if COUNTED_GENES_RUN is not None:
             if input_gtf:
                 input_gtf = args.gtf = COUNTED_GENES_RUN.gtf

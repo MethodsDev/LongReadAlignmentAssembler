@@ -130,6 +130,80 @@ def gene_set_label(kind):
 _GENE_ID_PREFIX = {"human": "ENSG0", "mouse": "ENSMUSG"}
 
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# config "organism" -> its bundled count-only gene annotation, used when a run has no
+# annotation (de novo) and count_only_genes_gtf is unset. Built from a reference
+# annotation by util/misc/build_count_only_genes_bundle.py (resources/README.md).
+# Keyed like RdnaMask.RDNA_CASSETTE_FASTA_BY_ORGANISM, so config "organism" selects both.
+BUNDLED_GENES_GTF_BY_ORGANISM = {
+    "human": os.path.join(_REPO_ROOT, "resources", "human_count_only_genes.GRCh38.gtf.gz"),
+}
+
+
+class BundleAssemblyMismatch(Exception):
+    pass
+
+
+def bundle_header(path):
+    """{'organism', 'assembly', 'source', 'contig_lengths': {contig: length}} of a bundle."""
+    info = {"contig_lengths": {}}
+    with _open(path) as fh:
+        for line in fh:
+            if not line.startswith("#"):
+                break
+            f = line.rstrip("\n").split("\t")
+            if f[0] == "#contig_length" and len(f) == 3:
+                info["contig_lengths"][f[1]] = int(f[2])
+            elif len(f) == 2:
+                info[f[0].lstrip("#")] = f[1]
+    return info
+
+
+def bundled_genes_gtf(genome_lengths=None, species=None):
+    """The bundled annotation for this organism, or None (none bundled, disabled, or no
+    contig of the genome is one of the bundle's).
+
+    ``genome_lengths`` ({contig: length} of --genome): a contig of the bundle present in
+    the genome at another length means another assembly, and raises
+    BundleAssemblyMismatch: the bundle's coordinates would mask the wrong bases.
+    """
+    if not LRAA_Globals.config.get("count_only_genes_builtin", True):
+        return None
+    species = species or organism()
+    path = BUNDLED_GENES_GTF_BY_ORGANISM.get(species)
+    if path is None:
+        logger.warning(
+            "count_only_immune_genes: no annotation, and no count-only gene set is bundled "
+            "for organism '%s' (bundled: %s); give one in config count_only_genes_gtf",
+            species, ", ".join(sorted(BUNDLED_GENES_GTF_BY_ORGANISM)),
+        )
+        return None
+    if genome_lengths is not None:
+        info = bundle_header(path)
+        shared = [c for c in info["contig_lengths"] if c in genome_lengths]
+        wrong = [
+            "{} ({} in the bundle, {} in the genome)".format(
+                c, info["contig_lengths"][c], genome_lengths[c])
+            for c in shared if genome_lengths[c] != info["contig_lengths"][c]
+        ]
+        if wrong:
+            raise BundleAssemblyMismatch(
+                "the bundled count-only gene set ({}, {} {}) does not match this genome: "
+                "{}. Give an annotation of this genome's assembly in config "
+                "count_only_genes_gtf, or set count_only_genes_builtin to false.".format(
+                    path, info.get("assembly"), info.get("source"), "; ".join(wrong))
+            )
+        if not shared:
+            logger.warning(
+                "count_only_immune_genes: no contig of the bundled %s gene set (%s) is in "
+                "this genome; nothing is masked",
+                info.get("assembly"), ", ".join(sorted(info["contig_lengths"])),
+            )
+            return None
+    return path
+
+
 def enabled():
     return bool(LRAA_Globals.config.get("count_only_immune_genes", False))
 
@@ -467,15 +541,20 @@ class Prepared:
         self.work_dir = work_dir
 
 
-def prepare(gtf, reference_gtf, quant_only, work_dir):
+def prepare(gtf, reference_gtf, quant_only, work_dir, genome_lengths=None):
     """Recognize the count-only genes; return Prepared, or None when there are none.
 
     ``reference_gtf`` (config count_only_genes_gtf) is the annotation the genes are
     recognized in. It matters when --gtf is LRAA's own output, as in a quant-only run
     against an earlier LRAA GTF: such a GTF names only genes some read reached, so the
     reference annotation is needed to mask the same spans as the run that made it.
-    Without it --gtf is used.
+    Without it --gtf is used, and with neither (de novo) the organism's bundled set
+    (bundled_genes_gtf), checked against ``genome_lengths``.
     """
+    if not reference_gtf and not gtf:
+        reference_gtf = bundled_genes_gtf(genome_lengths)
+        if reference_gtf:
+            logger.info("count-only genes: no annotation; using the bundled %s", reference_gtf)
     source = reference_gtf or gtf
     if not source:
         logger.warning(

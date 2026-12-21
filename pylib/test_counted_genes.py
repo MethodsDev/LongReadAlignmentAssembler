@@ -155,7 +155,14 @@ def test_prepare_takes_the_genes_out_of_the_annotation(data):
 
 
 def test_prepare_without_annotation_or_immune_genes_is_off(data):
+    # no annotation: the organism's bundled set (test_counted_genes_bundle.py), unless
+    # it is switched off or none is bundled for the organism
+    LRAA_Globals.config["count_only_genes_builtin"] = False
     assert CountedGenes.prepare(None, None, False, str(data["dir"] / "w")) is None
+    LRAA_Globals.config["count_only_genes_builtin"] = True
+    LRAA_Globals.config["organism"] = "zebrafish"
+    assert CountedGenes.prepare(None, None, False, str(data["dir"] / "w")) is None
+    LRAA_Globals.config["organism"] = "human"
     plain = data["dir"] / "plain.gtf"
     plain.write_text("".join(l for l in open(data["ref"]) if "PLAIN" in l))
     assert CountedGenes.prepare(str(plain), None, False, str(data["dir"] / "w")) is None

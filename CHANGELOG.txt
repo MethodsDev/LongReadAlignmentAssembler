@@ -24,7 +24,10 @@ outputs are gone.
   annotation without one. Config keys count_only_mask_method, count_only_ig_tr_gene_type_regex,
   count_only_ig_tr_loci, count_only_ig_tr_constant_name_regex,
   count_only_locus_exclude_name_regex, count_only_locus_max_gap_bp,
-  count_only_locus_count_embedded_genes, count_only_mhc_gene_names. The collated single-cell
+  count_only_locus_count_embedded_genes, count_only_mhc_gene_names. Runs with no annotation
+  (de novo) use the gene set bundled for config organism (human: GRCh38, from GENCODE v47;
+  resources/human_count_only_genes.GRCh38.gtf.gz), refused for a genome of another assembly;
+  config count_only_genes_builtin turns it off. The collated single-cell
   read-assignment summary keeps the counted_genes rows (level counted_genes). See
   docs/count_only_immune_genes.md.
 - config organism (default human; mouse is also bundled) picks the rDNA sequence to mask and the MHC

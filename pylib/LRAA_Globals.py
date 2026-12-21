@@ -164,6 +164,10 @@ config = {
     # are counted separately, by exon overlap, with no identity floor, intron limit or
     # EM; the counts are folded into the run's outputs. Needs an annotation.
     "count_only_immune_genes": False,
+    # With no annotation at all (de novo) and count_only_genes_gtf unset, use the gene set
+    # bundled for "organism" (human: GRCh38, from GENCODE; resources/README.md). It is
+    # refused for a genome whose contigs differ in length from the bundle's assembly.
+    "count_only_genes_builtin": True,
     # Annotation to recognize the genes in when --gtf is not it, e.g. a quant-only run
     # against LRAA's own GTF, which names only the genes that had reads and so cannot
     # give locus spans. None: --gtf.
