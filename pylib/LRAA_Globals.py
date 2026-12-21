@@ -381,8 +381,8 @@ config = {
     # below sets "on"/"off" and the baseline for every graph build; a cluster's reads
     # alone are often too few to calibrate (FTD chr19, the three smallest clusters:
     # off in 60-90% of builds at v0.46.0), and off calibration also lifts
-    # require_cap_for_new_TSS, so LRAA-singlecell.wdl hands the init run's
-    # calibration to every cluster run.
+    # require_cap_for_new_TSS, so a run over part of a library should be handed the
+    # whole library's calibration (LRAA.wdl internal_cap_calibration_json).
     "TSS_cap_signature": "auto",
     "min_TSS_cap_baseline_reads": 20,
     # v0.47.0: decide once per LIBRARY instead (pylib/TSS_cap_calibration.py). A
