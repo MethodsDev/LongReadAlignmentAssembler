@@ -189,7 +189,8 @@ def _run(**over):
 
 def test_every_single_cell_call_is_known():
     names = {el.name for el, _ in _elements(_workflow()) if isinstance(el, WDL.Tree.Call)}
-    assert {n for n in names if n.startswith("sc_") and n != "sc_shard_sparse"} == set(SC_CALLS)
+    shard_builds = {"sc_shard_sparse", "sc_shard_sparse_filtered"}
+    assert {n for n in names if n.startswith("sc_") and n not in shard_builds} == set(SC_CALLS)
 
 
 def test_bulk_reaches_no_single_cell_step():
@@ -234,9 +235,14 @@ def test_exactly_one_matrix_source(scattering, shards, source):
     env, r = _run(scattering=scattering, sc_sparse_from_shards=shards)
     srcs = {k: r[k] for k in ("sc_merge_shard_sparse", "sc_build_sparse_from_tracking")}
     assert srcs[source] and sum(srcs.values()) == 1, srcs
-    # the per-shard builds in the contig scatter follow the same switch
-    _, all_reached = _resolve(_sc_inputs(scattering=scattering, sc_sparse_from_shards=shards))
-    assert all_reached["sc_shard_sparse"] is (source == "sc_merge_shard_sparse")
+    # the per-shard builds follow the same switch: inside the contig scatter when the
+    # mismapping filter does not run, after it (on the corrected tracking) when it does
+    for filt in (True, False):
+        _, all_reached = _resolve(_sc_inputs(scattering=scattering, sc_sparse_from_shards=shards,
+                                             filter_mismappings=filt))
+        want = source == "sc_merge_shard_sparse"
+        assert all_reached["sc_shard_sparse"] is (want and not filt)
+        assert all_reached.get("sc_shard_sparse_filtered", False) is (want and filt)
 
 
 def test_nucseq_builds_gene_body_matrices_and_turns_on_gene_body_counts():

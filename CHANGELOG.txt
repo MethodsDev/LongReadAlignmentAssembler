@@ -25,8 +25,15 @@ cluster-guided single-cell outputs are gone.
   outputs are new optional outputs (sc_*, seurat_*, sc_cluster_*, cluster_*_matrix,
   incl_gene_symbols_*, rdna_mask_bed).
 - The per-cluster pseudobulk leaves out the isoforms the alignment-mismapping filter removed
-  (tracking_to_cluster_pseudobulk_exprs.py --exclude_transcripts, given the filter log). The cell
-  matrices still include them, as in v0.54.0.
+  (tracking_to_cluster_pseudobulk_exprs.py --exclude_transcripts, given the filter log).
+- When the alignment-mismapping filter removes isoforms it now also corrects the read tracking
+  (and the gene-body sidecar): rows of removed isoforms are dropped, reads they shared are
+  re-split over the read's surviving isoforms, reads with only removed isoforms become
+  unassigned, and the affected genes' quant.expr rows are recomputed. Config key
+  mismap_resplit_tracking (default true). mergedQuantTracking / mergedGeneBodyTracking are the
+  corrected copies, and single-cell mode builds its cell matrices from them (per-contig shard
+  matrices are then built after the filter, util/apply_mismapping_filter_to_tracking.py), so the
+  gtf, quant.expr, tracking and cell matrices agree.
 - WDL/LRAA-singlecell.wdl stays for one release as a deprecated wrapper over LRAA.wdl with
   single_cell = true. It takes the former inputs and writes the former init_* outputs (and
   filtered_*, seurat_*, incl_gene_symbols_*, rdna_mask_bed). single_cell_pipe_mode =

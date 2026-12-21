@@ -600,6 +600,13 @@ config = {
     "mismap_max_expr_fraction": 0.01,  # remove only if expr < this fraction of the match's expr
     "mismap_junction_tolerance": 20,  # bp tolerance, mirror splice site vs opp-strand exon boundary
     "mismap_min_base_overlap": 0.5,  # mirror: min exonic base overlap fraction with the opp-strand model
+    # Also correct the read tracking (and the gene-body sidecar) when the filter removes
+    # isoforms: their rows are dropped, reads they shared are re-split over the read's
+    # surviving isoforms (same total), reads with only removed isoforms become
+    # unassigned, and quant.expr is recomputed from the corrected tracking for the
+    # affected genes. Keeps gtf, quant.expr, tracking and the single-cell matrices built
+    # from the tracking in agreement (pylib/MismapTrackingResplit.py).
+    "mismap_resplit_tracking": True,
     # No model survives assembly/discovery filtering that quantification could not put a
     # whole read on. A COUNT of assigned reads, applied to every model -- novel and
     # reference-containing, monoexonic and spliced -- before any other filter runs, and

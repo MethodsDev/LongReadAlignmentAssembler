@@ -175,6 +175,11 @@ task sc_build_shard_sparse {
     Int preemptible_tries = 3
     String shard_name
     File tracking_file
+    # The alignment-mismapping filter's log. Given, the isoforms it names are removed
+    # from this shard's tracking first and their reads re-split over the surviving
+    # isoforms (util/apply_mismapping_filter_to_tracking.py), exactly as the filter
+    # corrects the merged tracking, so the matrices agree with the filtered gtf.
+    File? mismapping_filter_log
     String docker
     # Scales with this shard's non-zeros, not the library's. Measured over all 25
     # VILLAGE shards: chr1 (163.6 M rows, 75.2 M isoform non-zeros) peaked at
@@ -185,7 +190,7 @@ task sc_build_shard_sparse {
     Int cpu = 1
   }
 
-  Int disksize = 20 + ceil(3 * size(tracking_file, "GB"))
+  Int disksize = 20 + ceil(5 * size(tracking_file, "GB"))
     # Machine shape (v0.47.1, generated text, identical in every N2D task). cpu: and memory:
     # stay as they are, so miniwdl's reservations do not change; this only names the Terra VM
     # (miniwdl ignores predefinedMachineType). N2D rather than C3D because the task uses at most
@@ -220,8 +225,21 @@ task sc_build_shard_sparse {
   command <<<
     set -ex
     mkdir -p shard_out
+    tracking="~{tracking_file}"
+    if [ -n "~{default="" mismapping_filter_log}" ]; then
+      # same compression as the input, and tracking_to_shard_sparse.py picks its
+      # reader from the name, so the name follows the input's
+      corrected=shard.mismap_filtered.quant.tracking
+      case "$tracking" in *.gz) corrected="${corrected}.gz" ;; esac
+      apply_mismapping_filter_to_tracking.py \
+        --filter_log "~{default="" mismapping_filter_log}" \
+        --tracking "$tracking" \
+        --output "$corrected" \
+        --label "~{shard_name}"
+      tracking="$corrected"
+    fi
     tracking_to_shard_sparse.py \
-      --tracking ~{tracking_file} \
+      --tracking "$tracking" \
       --outdir shard_out \
       --shard "~{shard_name}"
     tar -cf "~{shard_name}.sc_shard_sparse.tar" -C shard_out .

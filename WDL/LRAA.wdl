@@ -503,6 +503,8 @@ workflow LRAA_wf {
     # Per-shard single-cell matrices: asked for directly, or by single-cell mode when
     # the run is scattered by chromosome (the only mode that has contig shards).
     Boolean build_sc_shards_run = build_sc_sparse_shards || (single_cell && sc_sparse_from_shards && scatter_by_chromosome)
+    # The post-merge alignment-mismapping filter task runs exactly when this holds.
+    Boolean run_mismapping_filter = !quant_only && filter_mismappings
     String LRAA_output_suffix = if !defined(annot_gtf) && !quant_only then "LRAA.ref-free" else if defined(annot_gtf) && !quant_only then "LRAA.ref-guided" else "LRAA.quant-only"
     String LRAA_output_prefix = sample_id + "." + LRAA_output_suffix
 
@@ -797,7 +799,13 @@ workflow LRAA_wf {
             # this shard's quantification finishes and overlap the other shards
             # still running. Gathering the tracking files first and scattering
             # again would put a barrier here and lose exactly that.
-            if (build_sc_shards_run) {
+            #
+            # Only when the alignment-mismapping filter will NOT run (quant_only, or
+            # filter_mismappings = false). When it runs, it removes isoforms from the
+            # merged model set and re-splits their reads in the tracking, so the shard
+            # matrices are built after it instead (sc_shard_sparse_filtered below),
+            # each from its shard tracking corrected the same way.
+            if (build_sc_shards_run && !run_mismapping_filter) {
                 call BuildMatrices.sc_build_shard_sparse as sc_shard_sparse {
                     input:
                         shard_name = "shard_" + contig_index,
@@ -959,15 +967,47 @@ workflow LRAA_wf {
     # --no_filter_mismappings). Runs before splice collapse so the collapse and the
     # mergedGTF/mergedQuantExpr outputs describe the FILTERED model set. Discovery
     # only; requires referenceGenome for cDNA extraction.
-    if (!quant_only && filter_mismappings) {
+    #
+    # It also corrects the merged read tracking (and the gene-body sidecar): rows of
+    # removed isoforms are dropped, reads they shared are re-split over the read's
+    # surviving isoforms, reads with only removed isoforms become unassigned, and the
+    # quant.expr rows of the affected genes are recomputed from the corrected tracking
+    # (pylib/MismapTrackingResplit.py; LRAA config mismap_resplit_tracking). So the gtf,
+    # quant.expr, tracking and the single-cell matrices built from it all agree.
+    if (run_mismapping_filter) {
         call alignment_mismapping_filter {
             input:
                 lraaGtf = select_first([chunk_scatter.mergedGTF, merge_GTFs.mergedGtfFile, LRAA_direct.LRAA_gtf]),
                 lraaQuantExpr = select_first([chunk_scatter.mergedQuantExpr, mergeQuantResults.mergedQuantExprFile, LRAA_direct.LRAA_quant_expr]),
+                lraaQuantTracking = select_first([chunk_scatter.mergedQuantTracking, mergeQuantResults.mergedQuantTrackingFile, LRAA_direct.LRAA_quant_tracking]),
+                lraaGeneBodyTracking = gene_body_tracking_merged,
                 referenceGenome = referenceGenome,
                 outputFilePrefix = LRAA_output_prefix,
                 oversimplify = oversimplify,
+                config_update_json = effective_config_update_json,
                 docker = docker
+        }
+
+        # Single-cell shard matrices when the filter runs: one per contig shard, as in
+        # the scatter above, but from that shard's tracking with the filter's removals
+        # applied (util/apply_mismapping_filter_to_tracking.py, the same per-read
+        # correction as the merged tracking's; a read's rows all lie in one contig
+        # shard). Built here rather than corrected at the matrix merge: the shard
+        # matrices are cell x isoform sums, so a re-split read can no longer be found
+        # in them. Costs the overlap with quantification (~555 s per shard measured
+        # on VILLAGE, the shards in parallel).
+        if (build_sc_shards_run && scatter_by_chromosome) {
+            Array[File] shard_trackings_for_sc = select_first([LRAA_scatter.LRAA_quant_tracking])
+            scatter (shard_i in range(length(shard_trackings_for_sc))) {
+                call BuildMatrices.sc_build_shard_sparse as sc_shard_sparse_filtered {
+                    input:
+                        shard_name = "shard_" + shard_i,
+                        tracking_file = shard_trackings_for_sc[shard_i],
+                        mismapping_filter_log = alignment_mismapping_filter.filterLog,
+                        docker = docker_sc,
+                        memoryGB = memoryGBscShardSparse
+                }
+            }
         }
     }
 
@@ -998,12 +1038,16 @@ workflow LRAA_wf {
     # filter ran (it drops the removed rows and renormalizes TPM to 1e6, so it is a
     # complete replacement for the merged quant -- no requant needed).
     File final_quant_expr = select_first([alignment_mismapping_filter.filteredQuantExpr, chunk_scatter.mergedQuantExpr, mergeQuantResults.mergedQuantExprFile, LRAA_direct.LRAA_quant_expr])
-    # Not touched by the mismapping filter: it still holds the rows of the isoforms the
-    # filter removed (the single-cell block skips them when splitting by cluster).
-    File final_quant_tracking = select_first([chunk_scatter.mergedQuantTracking, mergeQuantResults.mergedQuantTrackingFile, LRAA_direct.LRAA_quant_tracking])
-    File? final_gene_body_tracking = gene_body_tracking_merged
+    # The tracking (and gene-body sidecar) are the filter's corrected copies when it ran:
+    # rows of removed isoforms dropped, their shared reads re-split over the survivors.
+    File final_quant_tracking = select_first([alignment_mismapping_filter.filteredQuantTracking, chunk_scatter.mergedQuantTracking, mergeQuantResults.mergedQuantTrackingFile, LRAA_direct.LRAA_quant_tracking])
+    File? final_gene_body_tracking = if defined(alignment_mismapping_filter.filteredGeneBodyTracking) then alignment_mismapping_filter.filteredGeneBodyTracking else gene_body_tracking_merged
     File? final_gtf = if (!quant_only) then select_first([alignment_mismapping_filter.filteredGtf, chunk_scatter.mergedGTF, merge_GTFs.mergedGtfFile, LRAA_direct.LRAA_gtf]) else LRAA_direct.LRAA_gtf
-    Array[File] final_sc_shard_sparse = select_all(select_first([sc_shard_sparse.shard_sparse_tar, []]))
+    # In-scatter shard matrices when the filter doesn't run, post-filter ones when it does.
+    Array[File] final_sc_shard_sparse = flatten([
+        select_all(select_first([sc_shard_sparse.shard_sparse_tar, []])),
+        select_first([sc_shard_sparse_filtered.shard_sparse_tar, []])
+    ])
 
     # ===== Single-cell mode: everything after the LRAA run =====
     if (single_cell) {
@@ -1198,9 +1242,11 @@ workflow LRAA_wf {
     # See the declarations above the single-cell block for which producer each comes from.
     File mergedQuantExpr = final_quant_expr
     File mergedQuantTracking = final_quant_tracking
+    # The tracking is the mismapping filter's corrected one when the filter ran: rows
+    # of removed isoforms dropped and their shared reads re-split over the survivors.
     # gene_body_counts (or sc_nucseq) only: <prefix>.quant.gene_body.tracking.gz, one
-    # row per (read, gene) of the same pass that wrote mergedQuantTracking. Not touched
-    # by the mismapping filter, like the tracking file.
+    # row per (read, gene) of the same pass that wrote mergedQuantTracking. When the
+    # mismapping filter ran, its source=isoform rows carry the same re-split.
     File? mergedGeneBodyTracking = final_gene_body_tracking
     File? mergedGTF = final_gtf
     File? mismappingFilterLog = alignment_mismapping_filter.filterLog
@@ -1222,7 +1268,8 @@ workflow LRAA_wf {
     # through chunkPlan and chunkLogs instead.
     Array[File] chunkReports = if (run_without_splitting) then select_all([LRAA_direct.LRAA_chunk_report]) else select_all(select_first([LRAA_scatter.LRAA_chunk_report, []]))
     # One per contig shard, when build_sc_sparse_shards is set or single_cell builds
-    # its matrices from shards. Empty in every other mode.
+    # its matrices from shards (built after the mismapping filter when it runs). Empty
+    # in every other mode.
     Array[File] scShardSparse = final_sc_shard_sparse
 
     # by_chunk only, empty otherwise.
@@ -1488,10 +1535,21 @@ task alignment_mismapping_filter {
     # TPM-renormalized quant.expr (rows dropped, no requant needed), plus a log
     # naming every removed model. Whole-genome scale: it consumes the MERGED
     # genome-wide gtf + quant, never a per-shard slice.
+    #
+    # Given the merged read tracking (and the gene-body sidecar), it also writes them
+    # corrected: rows of removed isoforms dropped, reads they shared re-split over the
+    # read's surviving isoforms, reads with only removed isoforms unassigned, and the
+    # quant.expr rows of the affected genes recomputed from the corrected tracking.
+    # Off with config mismap_resplit_tracking = false in config_update_json; the
+    # tracking outputs are then absent and callers fall back to the uncorrected file.
     input {
         Int preemptible_tries = 1
         File lraaGtf
         File lraaQuantExpr
+        File? lraaQuantTracking
+        File? lraaGeneBodyTracking
+        # Only its mismap_* keys are used.
+        String? config_update_json
         File referenceGenome
         String outputFilePrefix
         String docker
@@ -1544,9 +1602,18 @@ task alignment_mismapping_filter {
         # the reads did; a coverage-driven filter must leave them untouched, or a
         # sparsely covered cluster-guided input loses different models than a dense one
         # and merge_LRAA_GTFs refuses the disagreeing per-input record sets.
+        cat > lraa_config_update.json <<'LRAA_CONFIG_UPDATE_EOF'
+~{default="" config_update_json}
+LRAA_CONFIG_UPDATE_EOF
+
+        # The corrected tracking keeps its input's compression; LRAA always writes
+        # it gzipped, and the outputs are named so.
         filter_LRAA_isoforms_by_mismapping.py \
             --gtf ~{lraaGtf} \
             --quant_expr ~{lraaQuantExpr} \
+            --config_update lraa_config_update.json \
+            ~{if defined(lraaQuantTracking) then "--quant_tracking '" + lraaQuantTracking + "' --output_quant_tracking '" + outputFilePrefix + ".quant.tracking.gz'" else ""} \
+            ~{if defined(lraaGeneBodyTracking) then "--gene_body_tracking '" + lraaGeneBodyTracking + "' --output_gene_body_tracking '" + outputFilePrefix + ".quant.gene_body.tracking.gz'" else ""} \
             --genome genome.fa \
             --output_gtf ~{outputFilePrefix}.gtf \
             --output_quant_expr ~{outputFilePrefix}.quant.expr \
@@ -1559,6 +1626,8 @@ task alignment_mismapping_filter {
         File filteredGtf = "~{outputFilePrefix}.gtf"
         File filteredQuantExpr = "~{outputFilePrefix}.quant.expr"
         File filterLog = "~{outputFilePrefix}.mismapping_filter.log"
+        File? filteredQuantTracking = "~{outputFilePrefix}.quant.tracking.gz"
+        File? filteredGeneBodyTracking = "~{outputFilePrefix}.quant.gene_body.tracking.gz"
     }
 
     runtime {
@@ -1571,7 +1640,8 @@ task alignment_mismapping_filter {
         # Whole-gtf + all cDNA sequences in memory alongside a minimap2 all-vs-all,
         # sized to the whole-genome (direct) memory profile.
         memory: "~{memoryGB} GiB"
-        disks: "local-disk " + ceil(size(lraaGtf, "GB") * 3.0 + size(referenceGenome, "GB") * 2.0 + 10) + " SSD"
+        # The tracking and gene-body sidecar are read in and written out once each.
+        disks: "local-disk " + ceil(size(lraaGtf, "GB") * 3.0 + size(referenceGenome, "GB") * 2.0 + size(lraaQuantTracking, "GB") * 2.2 + size(lraaGeneBodyTracking, "GB") * 2.2 + 10) + " SSD"
     }
 }
 
