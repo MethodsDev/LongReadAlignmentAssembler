@@ -193,3 +193,30 @@ def test_rdna_bed_script_takes_genome_build(tmp_path):
         capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert out.read_text() == ""
+
+
+def test_immune_counting_is_on_by_default_where_the_build_has_immune_genes():
+    import CountedGenes
+
+    assert LRAA_Globals.config["count_only_immune_genes"] == "auto"
+    expected = {"human-GRCh38": True, "mouse-GRCm39": True, "mouse-GRCm38": True,
+                "arabidopsis-TAIR10": False, "none": False}
+    for build, on in expected.items():
+        LRAA_Globals.config["genome_build"] = build
+        assert CountedGenes.enabled() is on, build
+    # an explicit setting wins either way
+    LRAA_Globals.config["genome_build"] = "none"
+    LRAA_Globals.config["count_only_immune_genes"] = True
+    assert CountedGenes.enabled() is True
+    LRAA_Globals.config["genome_build"] = "human-GRCh38"
+    LRAA_Globals.config["count_only_immune_genes"] = False
+    assert CountedGenes.enabled() is False
+
+
+def test_standalone_chunk_pipeline_accepts_the_default(tmp_path):
+    import json
+    import ChunkedRun
+
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"count_only_immune_genes": "auto"}))
+    ChunkedRun.refuse_standalone_counted_genes(ChunkedRun.default_args(worker_config_json=str(cfg)))

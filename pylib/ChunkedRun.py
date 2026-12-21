@@ -6764,7 +6764,8 @@ def refuse_standalone_counted_genes(args):
     if not path:
         return
     with open(path, "rt") as fh:
-        if json.load(fh).get("count_only_immune_genes"):
+        # only an explicit true: the default ("auto") is resolved by LRAA itself
+        if json.load(fh).get("count_only_immune_genes") is True:
             raise PipelineError(
                 "count_only_immune_genes is not supported by the standalone chunk "
                 "pipeline (WDL scattering by_chunk); run LRAA itself, or scatter "

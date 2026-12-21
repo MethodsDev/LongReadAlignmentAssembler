@@ -1,13 +1,17 @@
 # Counting immune genes apart from isoform analysis
 
-Off by default. Turn it on with
+On by default (config `count_only_immune_genes` = `"auto"`) whenever the `genome_build` preset has
+immune genes: `human-GRCh38` (the default), `mouse-GRCm39` and `mouse-GRCm38`, in bulk and
+single-cell runs, de novo and ref-guided. Off for `arabidopsis-TAIR10` and `none`. Switch it off,
+or on for another build, with
 
 ```
---config_update '{"count_only_immune_genes": true}'          # human
---config_update '{"count_only_immune_genes": true, "genome_build": "mouse-GRCm39"}'
+--config_update '{"count_only_immune_genes": false}'
+--config_update '{"count_only_immune_genes": true, "genome_build": "none", "count_only_genes_fallback_gtf": "my_immune_genes.gtf"}'
 ```
 
-or, in the workflows, with the inputs `count_only_immune_genes` and `genome_build`. The genes are
+or, in the workflows, with the inputs `count_only_immune_genes` (unset: the default) and
+`genome_build`. The genes are
 recognized in the run's annotation (`--gtf`, or `count_only_genes_gtf`). A run with no
 annotation (de novo) uses the gene set bundled for the genome build (see "Runs without an
 annotation").

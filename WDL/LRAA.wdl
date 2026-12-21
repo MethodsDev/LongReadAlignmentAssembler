@@ -130,8 +130,9 @@ workflow LRAA_wf {
         # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
         # is the reference annotation to recognize them in, for a run whose annot_gtf is
         # LRAA's own output. With no annotation at all (de novo), LRAA uses the immune gene
-        # set bundled for genome_build.
-        Boolean count_only_immune_genes = false
+        # set bundled for genome_build. Unset: LRAA's default, on when genome_build has
+        # immune genes (human, mouse), off for arabidopsis-TAIR10 and none.
+        Boolean? count_only_immune_genes
         File? count_only_genes_gtf
         # LRAA config genome_build (pylib/GenomeBuild.py): human-GRCh38, mouse-GRCm39,
         # mouse-GRCm38, arabidopsis-TAIR10, or none. Picks the bundled rDNA unit, immune

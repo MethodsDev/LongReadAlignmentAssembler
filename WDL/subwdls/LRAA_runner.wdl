@@ -62,8 +62,9 @@ task LRAA_runner_task {
         # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
         # is the reference annotation to recognize them in, for a run whose annot_gtf is
         # LRAA's own output. With no annotation at all (de novo), LRAA uses the immune gene
-        # set bundled for genome_build.
-        Boolean count_only_immune_genes = false
+        # set bundled for genome_build. Unset: LRAA's default, on when genome_build has
+        # immune genes (human, mouse), off for arabidopsis-TAIR10 and none.
+        Boolean? count_only_immune_genes
         File? count_only_genes_gtf
         # LRAA config genome_build (pylib/GenomeBuild.py): human-GRCh38, mouse-GRCm39,
         # mouse-GRCm38, arabidopsis-TAIR10, or none. Picks the bundled rDNA unit, immune
@@ -162,7 +163,7 @@ task LRAA_runner_task {
         Int progress_tail_chars = 5000
     }
     # whether the task adds keys of its own to config_update_json
-    Boolean merge_config = gene_body_counts || count_only_immune_genes || genome_build != "human-GRCh38"
+    Boolean merge_config = gene_body_counts || defined(count_only_immune_genes) || defined(count_only_genes_gtf) || genome_build != "human-GRCh38"
 
 
     # Memory when the caller does not say. Peak is the number of chunks running at once
@@ -343,10 +344,11 @@ if "~{gene_body_counts}" == "true":
     cfg["gene_body_counts"] = True
 if "~{genome_build}" != "human-GRCh38":
     cfg.setdefault("genome_build", "~{genome_build}")
-if "~{count_only_immune_genes}" == "true":
-    cfg["count_only_immune_genes"] = True
-    if "~{default='' count_only_genes_gtf}":
-        cfg["count_only_genes_gtf"] = os.path.abspath("~{default='' count_only_genes_gtf}")
+# unset: LRAA's own default ("auto")
+if "~{default='' count_only_immune_genes}" in ("true", "false"):
+    cfg.setdefault("count_only_immune_genes", "~{default='' count_only_immune_genes}" == "true")
+if "~{default='' count_only_genes_gtf}":
+    cfg["count_only_genes_gtf"] = os.path.abspath("~{default='' count_only_genes_gtf}")
 with open(path, "wt") as ofh:
     print(json.dumps(cfg), file=ofh)
 MERGE_CONFIG_PY
@@ -574,7 +576,7 @@ workflow LRAA_runner {
         Boolean no_weight_reads_by_3prime_agreement = false
         String? config_update_json
         Boolean gene_body_counts = false
-        Boolean count_only_immune_genes = false
+        Boolean? count_only_immune_genes
         File? count_only_genes_gtf
         String genome_build = "human-GRCh38"
         Float? min_alt_splice_freq

@@ -58,8 +58,9 @@ workflow LRAA_singlecell_wf {
     # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in
     # initial_annot_gtf are masked from isoform analysis and counted separately
     # (docs/count_only_immune_genes.md). In de novo runs, which have no annotation,
-    # LRAA uses the immune gene set bundled for genome_build.
-    Boolean count_only_immune_genes = false
+    # LRAA uses the immune gene set bundled for genome_build. Unset: on when
+    # genome_build has immune genes (human, mouse).
+    Boolean? count_only_immune_genes
     # LRAA.wdl genome_build: human-GRCh38, mouse-GRCm39, mouse-GRCm38,
     # arabidopsis-TAIR10, or none (synthetic or targeted references, other assemblies).
     String genome_build = "human-GRCh38"

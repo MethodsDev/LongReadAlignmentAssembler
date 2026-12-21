@@ -209,7 +209,17 @@ def bundled_genes_gtf(genome_lengths=None, work_dir=None):
 
 
 def enabled():
-    return bool(LRAA_Globals.config.get("count_only_immune_genes", False))
+    """Config count_only_immune_genes, with "auto" (the default) resolved: on when the
+    genome build bundles immune genes (human, mouse), off for arabidopsis-TAIR10 and
+    none."""
+    value = LRAA_Globals.config.get("count_only_immune_genes", "auto")
+    if isinstance(value, str) and value.strip().lower() == "auto":
+        import GenomeBuild
+
+        return GenomeBuild.immune_gtf(GenomeBuild.name()) is not None
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return bool(value)
 
 
 def organism():

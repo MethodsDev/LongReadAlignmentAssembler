@@ -169,8 +169,12 @@ config = {
     # Immunoglobulin, T-cell-receptor and MHC genes recognized in the annotation are
     # masked from isoform identification and quantification, like rDNA, and their reads
     # are counted separately, by exon overlap, with no identity floor, intron limit or
-    # EM; the counts are folded into the run's outputs. Needs an annotation.
-    "count_only_immune_genes": False,
+    # EM; the counts are folded into the run's outputs. "auto" (default): on when the
+    # genome_build preset bundles immune genes (human, mouse), off for
+    # arabidopsis-TAIR10 and none. true / false: on or off whatever the build (true
+    # under none needs an annotation: --gtf, count_only_genes_gtf or
+    # count_only_genes_fallback_gtf).
+    "count_only_immune_genes": "auto",
     # With no annotation at all (de novo) and count_only_genes_gtf unset, use the immune
     # gene set bundled for genome_build (resources/genome_builds/<build>/
     # immune_genes.gtf.gz), or count_only_genes_fallback_gtf when set. False: none.
