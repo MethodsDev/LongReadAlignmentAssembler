@@ -1507,9 +1507,17 @@ class Splice_graph:
         n_internally_primed = 0
         n_internally_primed_kept = 0
         n_reference_spared = 0
+        n_pas_provisional = 0
+
+        spare_PAS_dominant = from_reads and LRAA_Globals.config.get(
+            "polyA_IP_veto_spare_PAS_dominant", False
+        )
+        if spare_PAS_dominant:
+            pas_motifs, pas_window = Util_funcs.resolve_polyA_signal_settings()
 
         for polyA_site_grouping in PolyA_grouped_positions:
             position, count = polyA_site_grouping
+            pas_provisional = False
 
             # Reject a candidate whose downstream genome is itself A-rich: the oligo-dT
             # primer had a template there, so this is internal priming and not cleavage.
@@ -1534,8 +1542,25 @@ class Splice_graph:
                     # evidence of cleavage outranks genomic context.
                     n_reference_spared += 1
                 elif self._polyA_priming_rejection_applies():
-                    n_internally_primed += 1
-                    continue
+                    # A PAS hexamer upstream is evidence of cleavage that the A-rich
+                    # downstream context cannot speak to. Such a site is kept only
+                    # provisionally: _eliminate_low_support_PolyA removes it unless it
+                    # is the dominant 3' end of its gene (polyA_IP_veto_spare_PAS_*).
+                    if (
+                        spare_PAS_dominant
+                        and Util_funcs.find_polyA_signal(
+                            self._contig_seq_str,
+                            position,
+                            contig_strand,
+                            window=pas_window,
+                            hexamers=pas_motifs,
+                        )[0]
+                        is not None
+                    ):
+                        pas_provisional = True
+                    else:
+                        n_internally_primed += 1
+                        continue
                 else:
                     # Deferred policy: keep the terminus so a path CAN end here, and
                     # let TranscriptFiltering.filter_internally_primed_transcripts judge
@@ -1559,9 +1584,11 @@ class Splice_graph:
             else:
                 site_count = LRAA_Globals.config["min_alignments_define_polyA_site"]
 
-            self._PolyA_objs.append(
-                PolyAsite(contig_acc, position, position, contig_strand, site_count)
-            )
+            polyA_obj = PolyAsite(contig_acc, position, position, contig_strand, site_count)
+            if pas_provisional:
+                polyA_obj.set_pas_provisional()
+                n_pas_provisional += 1
+            self._PolyA_objs.append(polyA_obj)
 
         if from_reads:
             logger.info(
@@ -1570,6 +1597,7 @@ class Splice_graph:
                 f"{n_internally_primed} rejected as internally primed, "
                 f"{n_internally_primed_kept} A-rich but KEPT for deferred filtering, "
                 f"{n_reference_spared} A-rich but spared on reference agreement, "
+                f"{n_pas_provisional} A-rich with a PAS kept provisionally, "
                 f"{len(PolyA_grouped_positions) - n_internally_primed} retained"
             )
 
@@ -4080,6 +4108,51 @@ class Splice_graph:
             self._splice_graph.remove_nodes_from(to_purge)
         return [t for t in TSS_list if t not in to_purge]
 
+    def _resolve_PAS_provisional_PolyA(self, PolyA_list):
+        """Keep a PAS-spared A-rich PolyA site only as its component's dominant 3' end.
+
+        _incorporate_PolyA_objects keeps a read-derived site that looks internally
+        primed when a PAS hexamer sits upstream, but only provisionally. Here, with the
+        component (gene) known, such a site stays if it has the most read support of
+        any PolyA site in the component AND at least
+        polyA_IP_veto_spare_PAS_min_dominance times the support of the best site that
+        was not spared this way (with no such site, being the top site suffices).
+        Otherwise the veto applies after all: the node and its _PolyA_objs entry go.
+
+        Returns the PolyA sites that remain.
+        """
+
+        provisional = [x for x in PolyA_list if x.is_pas_provisional()]
+        if not provisional:
+            return PolyA_list
+
+        top_support = max(x.get_read_support() for x in PolyA_list)
+        other_support = [
+            x.get_read_support() for x in PolyA_list if not x.is_pas_provisional()
+        ]
+        best_other = max(other_support) if other_support else 0
+        min_dominance = (
+            LRAA_Globals.config.get("polyA_IP_veto_spare_PAS_min_dominance", 0) or 0
+        )
+
+        to_purge = list()
+        for polyA_obj in provisional:
+            support = polyA_obj.get_read_support()
+            if support >= top_support and support >= min_dominance * best_other:
+                continue
+            to_purge.append(polyA_obj)
+
+        if to_purge:
+            logger.debug(
+                "Purging PAS-spared A-rich PolyA sites that are not their component's "
+                "dominant 3' end: {}".format(to_purge)
+            )
+            for polyA_obj in to_purge:
+                self._PolyA_objs.remove(polyA_obj)
+            self._splice_graph.remove_nodes_from(to_purge)
+
+        return [x for x in PolyA_list if x not in to_purge]
+
     def _eliminate_low_support_PolyA(self, node_list):
         logger.info(
             f"[{self._contig_acc}{self._contig_strand}] pruning low support PolyA ..."
@@ -4089,6 +4162,8 @@ class Splice_graph:
         for node in node_list:
             if type(node) == PolyAsite:
                 PolyA_list.append(node)
+
+        PolyA_list = self._resolve_PAS_provisional_PolyA(PolyA_list)
 
         if PolyA_list:
             sum_PolyA_read_support = 0

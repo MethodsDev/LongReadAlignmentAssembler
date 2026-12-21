@@ -329,6 +329,17 @@ At either stage a read-derived candidate is spared when the reference annotation
 calls a 3' end at that position, since independent evidence of cleavage outranks genomic
 context.
 
+In the spliced graph a vetoed candidate is also spared when a polyadenylation signal
+(`polyA_signal_motifs`, by default AATAAA or ATTAAA, within `polyA_signal_window`, by default
+-40 to -10 nt) lies upstream and the site is the dominant 3' end of its gene. The site is kept
+provisionally at identification; once the graph's components are known it stays only if it has
+the most read support of any PolyA site in its component and at least
+`polyA_IP_veto_spare_PAS_min_dominance` (default 5) times the support of the best site there that
+was not spared this way. This keeps the main 3' end of a highly expressed gene whose genuine
+cleavage site lies in A-rich sequence, which the veto alone would replace by a rare read-through
+form, while chance PAS hexamers upstream of internal-priming stacks inside genes stay vetoed.
+`polyA_IP_veto_spare_PAS_dominant = false` turns this off.
+
 Novel isoforms (those not matching reference annotation) must be supported by at least 2
 uniquely assigned reads.
 

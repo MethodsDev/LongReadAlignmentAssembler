@@ -236,11 +236,23 @@ class PolyAsite(GenomeFeature):
         PolyAsite.polyA_counter += 1
         self._id = "POLYA:{}".format(PolyAsite.polyA_counter)
 
+        # Read-derived site that the internal-priming veto would have deleted but that a
+        # PAS hexamer upstream spared provisionally (polyA_IP_veto_spare_PAS_dominant).
+        # Splice_graph._eliminate_low_support_PolyA keeps it only as its component's
+        # dominant 3' end.
+        self._pas_provisional = False
+
         return
 
     def get_read_support(self):
         # implement your own!
         return self._count
+
+    def set_pas_provisional(self, flag=True):
+        self._pas_provisional = bool(flag)
+
+    def is_pas_provisional(self):
+        return self._pas_provisional
 
     def __repr__(self):
         return "PolyAsite: {} {}:{}-{} [{}] read_count:{}".format(

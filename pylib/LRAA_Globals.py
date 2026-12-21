@@ -859,6 +859,36 @@ config = {
     # at a curated atlas (e.g. PolyASite 2.0, converted to matching contig naming).
     # Affects graph construction, hence registered in _SPLICE_GRAPH_CONFIG_KEYS.
     "polyA_known": None,
+    # Internal-priming veto at PolyA site identification: a READ-DERIVED candidate that
+    # looks internally primed is spared when a polyadenylation signal (polyA_signal_motifs
+    # within polyA_signal_window, as annotated on the output) sits upstream AND the site
+    # turns out to be the dominant 3' end of its gene. The site is kept provisionally at
+    # identification; once the graph components are known
+    # (Splice_graph._resolve_PAS_provisional_PolyA, before the min_PolyA_iso_fraction
+    # pruning) it stays only if it has the most read support of any PolyA site in its
+    # component and at least polyA_IP_veto_spare_PAS_min_dominance times the support of
+    # the best site that was not spared this way. Otherwise the veto applies after all.
+    #
+    # Why: a highly expressed gene whose real, PAS-backed 3' end sits in A-rich sequence
+    # had that end vetoed, so its dominant isoform was replaced by a rare read-through
+    # form ending at the next acceptable site downstream. The PAS alone is too weak a
+    # signal to spare every A-rich site -- AATAAA/ATTAAA turn up by chance upstream of
+    # many internal-priming stacks inside genes -- so the dominance condition keeps the
+    # exemption to the gene's main end, where internal priming cannot be the explanation
+    # for most of the gene's reads.
+    #
+    # Precedence: the reference reprieve (spare_polyA_veto_at_known_3prime) is checked
+    # first, and in a graph where the veto is deferred
+    # (reject_internally_primed_polyA_sites = "spliced_only", SE graph) the site is kept
+    # as before and nothing is provisional. Sites from a reference or merge input
+    # (from_reads=False) are never vetoed and so never affected. False: the veto deletes
+    # every A-rich read-derived candidate the reference does not endorse.
+    #
+    # Affects graph construction, hence registered in _SPLICE_GRAPH_CONFIG_KEYS.
+    "polyA_IP_veto_spare_PAS_dominant": True,
+    # Minimum ratio of a PAS-spared site's read support to that of the best PolyA site of
+    # its component that was not PAS-spared (0: being the component's top site is enough).
+    "polyA_IP_veto_spare_PAS_min_dominance": 5,
     "ref_trans_filter_mode": "retain_expressed",  # choices ["retain_expressed", "retain_filtered"]
     # What retain_expressed demands of a reference-containing model before it is
     # exempted from the discovery filters. A COUNT of assigned reads, not a rate:

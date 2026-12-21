@@ -1,7 +1,17 @@
 Unreleased (next version after v0.54.0; no version number yet)
 
-Single-cell workflow change. Pooled (bulk and single-cell) LRAA outputs are unchanged; the
-cluster-guided single-cell outputs are gone.
+Single-cell workflow change. Apart from the PolyA change below, pooled (bulk and single-cell)
+LRAA outputs are unchanged; the cluster-guided single-cell outputs are gone.
+
+- PolyA sites (changes discovery outputs): a read-derived PolyA site in A-rich genomic sequence,
+  which the internal-priming check removes, is kept when a polyadenylation signal
+  (polyA_signal_motifs within polyA_signal_window) lies upstream and the site is the dominant 3'
+  end of its gene: the best-supported PolyA site of its graph component, with at least
+  polyA_IP_veto_spare_PAS_min_dominance (default 5) times the reads of the best other site there.
+  Config keys polyA_IP_veto_spare_PAS_dominant (default true; false restores the previous rule)
+  and polyA_IP_veto_spare_PAS_min_dominance. The reference reprieve (--polyA_known) still comes
+  first; monoexonic models (where the check is deferred to transcript filtering) and sites from
+  an input annotation are unaffected.
 
 - Cluster-guided isoform discovery is removed: WDL/LRAA-cell_cluster_guided.wdl, the
   single_cell_pipe_mode = "cluster-guided" mode of LRAA-singlecell.wdl and its Dockstore entry.

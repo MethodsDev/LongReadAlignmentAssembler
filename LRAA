@@ -2996,7 +2996,9 @@ def _safe_token(token):
 # different cache paths and cannot be confused for one another.
 # Bumped to 12: require_canonical_splice_motif joined the signature.
 # Bumped to 13: junction-quality pruning (junction_clean_* keys).
-SPLICE_GRAPH_CACHE_VERSION = 13
+# Bumped to 14: PAS exemption from the internal-priming PolyA veto
+# (polyA_IP_veto_spare_PAS_*).
+SPLICE_GRAPH_CACHE_VERSION = 14
 _REGISTERED_SPLICE_GRAPH_CACHE_DIRS = set()
 _SPLICE_GRAPH_CONFIG_KEYS = [
     # Ingestion rather than construction: this decides which alignments reach the
@@ -3047,6 +3049,12 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     # Decides whether an A-rich read-derived PolyA candidate becomes a graph vertex
     # at all, so two runs differing only in this setting must not share a graph.
     "reject_internally_primed_polyA_sites",
+    # The PAS exemption from that veto, and the PAS motifs and window it searches with:
+    # together they decide which A-rich candidates become graph vertices.
+    "polyA_IP_veto_spare_PAS_dominant",
+    "polyA_IP_veto_spare_PAS_min_dominance",
+    "polyA_signal_motifs",
+    "polyA_signal_window",
     # Decrements the coverage array the SE graph is segmented from.
     "SE_subtract_intronic_background",
     "SE_intronic_background_intron_length_pctile",
