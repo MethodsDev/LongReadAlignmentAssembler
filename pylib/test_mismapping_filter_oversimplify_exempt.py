@@ -86,3 +86,30 @@ def test_exemption_only_spares_the_named_contig(tmp_path, monkeypatch):
         exempt_contigs={"chrM"},
     )
     assert "c1.keep" in drop
+
+
+def test_counted_gene_models_are_exempt_by_their_gtf_tag(tmp_path, monkeypatch):
+    """The WDL filter task has only the GTF: models tagged counted_gene must survive."""
+    gtf = str(tmp_path / "in.gtf")
+    quant = str(tmp_path / "in.quant.expr")
+    _write(gtf,
+        'chr2\tLRAA\ttranscript\t100\t400\t.\t+\t.\tgene_id "IGKC^g"; transcript_id "ENST1"; counted_gene "constant";\n'
+        'chr2\tLRAA\texon\t100\t400\t.\t+\t.\tgene_id "IGKC^g"; transcript_id "ENST1";\n'
+        'chr1\tLRAA\ttranscript\t100\t400\t.\t+\t.\tgene_id "g1"; transcript_id "art";\n'
+        'chr1\tLRAA\texon\t100\t400\t.\t+\t.\tgene_id "g1"; transcript_id "art";\n'
+        'chr1\tLRAA\ttranscript\t1000\t1400\t.\t-\t.\tgene_id "g2"; transcript_id "keep";\n'
+        'chr1\tLRAA\texon\t1000\t1400\t.\t-\t.\tgene_id "g2"; transcript_id "keep";\n')
+    _write(quant,
+        "gene_id\ttranscript_id\tall_reads\tTPM\n"
+        "IGKC^g\tENST1\t5.0\t100.000\n"
+        "g1\tart\t1.0\t10.000\n"
+        "g2\tkeep\t500.0\t900000.000\n")
+    monkeypatch.setattr(AMF, "_detect_mirror", lambda *a, **k: {
+        "ENST1": ("keep", 0.95, 0.004), "art": ("keep", 0.95, 0.002)})
+    monkeypatch.setattr(AMF, "_detect_sequence", lambda *a, **k: {})
+    drop = AMF.run_mismapping_filter(
+        gtf_in=gtf, quant_in=quant, genome_fasta="/x",
+        gtf_out=str(tmp_path / "o.gtf"), quant_out=str(tmp_path / "o.qe"),
+        log_out=str(tmp_path / "log"), workdir=str(tmp_path))
+    assert drop == {"art"}
+    assert AMF.counted_gene_transcript_ids(gtf) == {"ENST1"}

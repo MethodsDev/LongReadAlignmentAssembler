@@ -34,6 +34,7 @@ prefix); the same-gene test uses the GTF's own gene_id attribute.
 import os
 import re
 import csv
+import gzip
 import logging
 import shutil
 import subprocess
@@ -481,6 +482,29 @@ def _write_log(log_out, mirror, sequence, info, expr, total_models, n_survivors,
 # ---------------------------------------------------------------------------
 # entry point
 # ---------------------------------------------------------------------------
+def counted_gene_transcript_ids(gtf_path):
+    """Transcript ids of the count-only (immune) gene models in an LRAA GTF.
+
+    They carry the CountedGenes.TAG attribute (counted_gene "..."): their counts come
+    from overlap counting, not isoform identification, so the filter must not remove them.
+    """
+    import CountedGenes
+
+    tag = re.compile(r'(?:^|[;\s]){} "'.format(CountedGenes.TAG))
+    ids = set()
+    opener = gzip.open if str(gtf_path).endswith(".gz") else open
+    with opener(gtf_path, "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) >= 9 and cols[2] == "transcript" and tag.search(cols[8]):
+                m = re.search(r'transcript_id "([^"]*)"', cols[8])
+                if m:
+                    ids.add(m.group(1))
+    return ids
+
+
 def run_mismapping_filter(
     gtf_in, quant_in, genome_fasta, gtf_out, quant_out, log_out, workdir, threads=1,
     exempt_contigs=None, exempt_transcript_ids=None, tracking_in=None, tracking_out=None,
@@ -549,7 +573,13 @@ def run_mismapping_filter(
                 mirror.pop(tid, None)
                 sequence.pop(tid, None)
 
-    for tid in drop_set & set(exempt_transcript_ids or ()):
+    # Count-only gene models are recognized by the tag they carry in the GTF too, so a
+    # caller that only has the GTF (the WDL alignment_mismapping_filter task, via
+    # util/filter_LRAA_isoforms_by_mismapping.py) exempts them as LRAA itself does.
+    exempt_transcript_ids = set(exempt_transcript_ids or ()) | counted_gene_transcript_ids(
+        gtf_in
+    )
+    for tid in drop_set & exempt_transcript_ids:
         drop_set.discard(tid)
         mirror.pop(tid, None)
         sequence.pop(tid, None)
