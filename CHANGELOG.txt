@@ -47,6 +47,8 @@ cluster-guided single-cell outputs are gone.
   quant_only}.config.json replace LRAA_singlecell.cluster_guided.*. Example inputs:
   WDL/example_inputs/LRAA.singlecell.inputs.json.
 - The require_cap_for_new_TSS config key stays (default off); no workflow sets it any more.
+- Fix: a chunked LRAA run given a gzipped --gtf (LRAA.wdl with scattering = off) no longer stops
+  with a UnicodeDecodeError before chunking.
 
 
 v0.54.0
