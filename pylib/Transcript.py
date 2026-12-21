@@ -419,7 +419,8 @@ class Transcript(GenomeFeature):
         """PolyAsite.IP_SPARED_* when the model ends at a PolyA site kept despite
         looking internally primed, else None: set explicitly, read off the simple
         path's PolyA node, or imported from the input GTF."""
-        if self._polyA_IP_spared is not None:
+        # getattr: transcripts unpickled from before this attribute existed
+        if getattr(self, "_polyA_IP_spared", None) is not None:
             return self._polyA_IP_spared
         if self._simplepath is not None and self._multipath is not None:
             for node_id in (self._simplepath[0], self._simplepath[-1]):

@@ -604,9 +604,13 @@ class MultiPath:
                         sg.get_node_obj_via_id(node_id).get_read_support()
                     )
                 elif node_id.startswith("POLYA:"):
-                    transcript_obj.set_PolyA_read_count(
-                        sg.get_node_obj_via_id(node_id).get_read_support()
-                    )
+                    polyA_obj = sg.get_node_obj_via_id(node_id)
+                    transcript_obj.set_PolyA_read_count(polyA_obj.get_read_support())
+                    # recorded now: the transcript is lightened (multipath dropped)
+                    # before its GTF is written
+                    ip_spared = polyA_obj.get_ip_spared()
+                    if ip_spared is not None:
+                        transcript_obj.set_polyA_IP_spared(ip_spared)
 
         transcript_obj.add_multipaths_evidence_assigned(self)
         transcript_obj.set_multipaths_evidence_weights({self: 1.0})
