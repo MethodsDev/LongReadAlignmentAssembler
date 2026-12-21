@@ -58,11 +58,11 @@ workflow LRAA_singlecell_wf {
     # Immune genes (immunoglobulin, T-cell receptor, MHC) recognized in
     # initial_annot_gtf are masked from isoform analysis and counted separately
     # (docs/count_only_immune_genes.md). In de novo runs, which have no annotation,
-    # LRAA uses the gene set bundled for the organism (human: GRCh38).
+    # LRAA uses the immune gene set bundled for genome_build.
     Boolean count_only_immune_genes = false
-    # human, mouse, or another name: picks the MHC gene names and the rDNA sequence LRAA
-    # masks. No rDNA is masked for an organism other than human and mouse.
-    String organism = "human"
+    # LRAA.wdl genome_build: human-GRCh38, mouse-GRCm39, mouse-GRCm38,
+    # arabidopsis-TAIR10, or none (synthetic or targeted references, other assemblies).
+    String genome_build = "human-GRCh38"
     Int min_features_nucseq = 1000
     Int min_features_nucseq_min_passing_cells = 200
     Float min_features_nucseq_min_passing_frac = 0.5
@@ -203,7 +203,7 @@ workflow LRAA_singlecell_wf {
         # every step masks them by (count_only_genes_gtf); de novo runs use the bundled set.
         count_only_immune_genes = count_only_immune_genes,
         count_only_genes_gtf = initial_annot_gtf,
-        organism = organism,
+        genome_build = genome_build,
         num_total_reads = num_total_reads,
         cell_barcode_tag = cell_barcode_tag,
         read_umi_tag = read_umi_tag,

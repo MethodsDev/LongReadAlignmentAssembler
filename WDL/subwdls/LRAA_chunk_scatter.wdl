@@ -57,6 +57,9 @@ workflow LRAA_chunk_scatter {
         # Adds "gene_body_counts": true to that worker config (single-nucleus mode); the
         # leaves' gene-body sidecars are then merged into mergedGeneBodyTracking.
         Boolean gene_body_counts = false
+        # LRAA config genome_build (pylib/GenomeBuild.py), put in that worker config when
+        # not the default: the rDNA unit each leaf masks with.
+        String genome_build = "human-GRCh38"
         Float? approx_MB_per_cut
         Float? approx_MB_per_cut_wiggle_window
         File? cell_list
@@ -277,6 +280,7 @@ workflow LRAA_chunk_scatter {
                 no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                 config_update_json = config_update_json,
                 gene_body_counts = gene_body_counts,
+                genome_build = genome_build,
                 chunkCpu = chunkCpu_use,
                 chunkMemoryGB = chunkMemoryGB_use,
                 chunkPreemptible = chunkPreemptible,
@@ -524,6 +528,7 @@ task process_chunk {
         Boolean no_weight_reads_by_3prime_agreement = false
         String? config_update_json
         Boolean gene_body_counts = false
+        String genome_build = "human-GRCh38"
         Int chunkCpu
         Int chunkMemoryGB
         Int chunkPreemptible
@@ -609,6 +614,15 @@ with open("worker_config.json", "w") as fh:
     json.dump(cfg, fh, sort_keys=True)
 PY
     fi
+    if [[ "~{genome_build}" != "human-GRCh38" ]]; then
+        python3 - <<'PY'
+import json, os
+cfg = json.load(open("worker_config.json")) if os.path.exists("worker_config.json") else {}
+cfg.setdefault("genome_build", "~{genome_build}")
+with open("worker_config.json", "w") as fh:
+    json.dump(cfg, fh, sort_keys=True)
+PY
+    fi
 
     /usr/local/src/LRAA/pylib/ChunkedRun.py \
         --output_dir work \
@@ -625,7 +639,7 @@ PY
         ~{if defined(cell_list) then "--cell_list " + cell_list else ""} \
         ~{if (cell_barcode_tag != "CB") then "--cell_barcode_tag " + cell_barcode_tag else ""} \
         ~{if (read_umi_tag != "XM") then "--read_umi_tag " + read_umi_tag else ""} \
-        ~{if (no_weight_reads_by_3prime_agreement || select_first([config_update_json, ""]) != "" || gene_body_counts) then "--worker_config_json \"$PWD/worker_config.json\"" else ""}
+        ~{if (no_weight_reads_by_3prime_agreement || select_first([config_update_json, ""]) != "" || gene_body_counts || genome_build != "human-GRCh38") then "--worker_config_json \"$PWD/worker_config.json\"" else ""}
 
     # Rename every unit artifact to <unit_id>.<suffix>. The merge addresses inputs as
     # quant_prefix + ".quant.expr" etc, so unit-scoped basenames let the merge task drop

@@ -9,11 +9,11 @@ spans). LRAA uses it when a run has no annotation (de novo) and config
 count_only_genes_gtf is unset.
 
 The header records the source, the assembly, and the length of every contig the bundle
-uses; LRAA compares those with the genome's and refuses a genome of another assembly.
+uses (LRAA checks the genome against resources/genome_builds/<build>/contig_lengths.tsv).
 
 usage: build_count_only_genes_bundle.py --gtf gencode.v47.annotation.gtf
            --genome_fai GRCh38.fa.fai --organism human --assembly GRCh38
-           --source "GENCODE v47" --output resources/human_count_only_genes.GRCh38.gtf.gz
+           --source "GENCODE v47" --output resources/genome_builds/human-GRCh38/immune_genes.gtf.gz
 """
 
 import argparse

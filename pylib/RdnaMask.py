@@ -61,17 +61,16 @@ import LRAA_Globals
 
 logger = logging.getLogger(__name__)
 
-# Repo-relative default: resources/human_rDNA_cassette.fa, alongside this file's
-# own package (pylib/../resources), so it resolves the same way regardless of the
-# caller's cwd -- exactly the convention LRAA itself uses for UTILDIR.
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-DEFAULT_RDNA_CASSETTE_FASTA = os.path.join(
-    _REPO_ROOT, "resources", "human_rDNA_cassette.fa"
-)
-# config "organism" -> its bundled rDNA repeat unit. mouse: NCBI BK000964.3.
+import GenomeBuild
+
+# The bundled human rDNA repeat unit (resources/genome_builds/human-GRCh38/rDNA_unit.fa).
+DEFAULT_RDNA_CASSETTE_FASTA = GenomeBuild.rdna_fasta("human-GRCh38")
+# organism -> its bundled rDNA repeat unit, kept for callers that name an organism
+# (util/build_rdna_mask_bed.py --organism). Config genome_build selects it in LRAA.
 RDNA_CASSETTE_FASTA_BY_ORGANISM = {
-    "human": DEFAULT_RDNA_CASSETTE_FASTA,
-    "mouse": os.path.join(_REPO_ROOT, "resources", "mouse_rDNA_cassette.fa"),
+    "human": GenomeBuild.rdna_fasta("human-GRCh38"),
+    "mouse": GenomeBuild.rdna_fasta("mouse-GRCm39"),
+    "arabidopsis": GenomeBuild.rdna_fasta("arabidopsis-TAIR10"),
 }
 
 # Bumped whenever the algorithm that turns a cassette-vs-genome alignment into a
@@ -82,22 +81,19 @@ RDNA_CASSETTE_FASTA_BY_ORGANISM = {
 MASK_METHOD_VERSION = "v2"
 
 
-def resolve_rdna_fasta(rdna_mask_fasta_arg, organism=None):
-    """The cassette FASTA to align, or None if there is none for this organism.
+def resolve_rdna_fasta(rdna_mask_fasta_arg, organism=None, genome_build=None):
+    """The rDNA unit FASTA to align, or None when there is none to use.
 
-    ``rdna_mask_fasta_arg`` is ``args.rdna_mask_fasta``: None means "use the one
-    bundled for config ``organism``" (human by default), any other string is a
-    caller-supplied override. An organism with no bundled sequence and no override
-    gets None, with a warning: another species' rDNA would leave its own unmasked and
-    mask unrelated loci that happen to resemble it. Existence is checked here so
-    a typo'd path fails at startup with a clear message rather than surfacing as
-    an empty mask deep inside a chunk worker's log.
+    Precedence: ``rdna_mask_fasta_arg`` (--rdna_mask_fasta), then config
+    rdna_mask_fasta, then the unit bundled for ``organism`` when a caller names one,
+    then the one bundled for config genome_build (GenomeBuild). genome_build ``none``,
+    or an organism with nothing bundled, gives None: no rDNA is masked. Existence is
+    checked here so a typo'd path fails at startup with a clear message rather than
+    surfacing as an empty mask deep inside a chunk worker's log.
     """
-    path = rdna_mask_fasta_arg
-    if not path:
-        if organism is None:
-            organism = LRAA_Globals.config.get("organism")
-        organism = str(organism or "human").strip().lower()
+    path = rdna_mask_fasta_arg or LRAA_Globals.config.get("rdna_mask_fasta")
+    if not path and organism:
+        organism = str(organism).strip().lower()
         path = RDNA_CASSETTE_FASTA_BY_ORGANISM.get(organism)
         if path is None:
             logger.warning(
@@ -106,13 +102,21 @@ def resolve_rdna_fasta(rdna_mask_fasta_arg, organism=None):
                 organism, ", ".join(sorted(RDNA_CASSETTE_FASTA_BY_ORGANISM)),
             )
             return None
+    if not path:
+        build = GenomeBuild.name(genome_build)
+        path = GenomeBuild.rdna_fasta(build)
+        if path is None:
+            logger.info(
+                "genome_build %s bundles no rDNA unit, so no rDNA is masked; give one "
+                "with --rdna_mask_fasta (or config rdna_mask_fasta)", build,
+            )
+            return None
     path = os.path.realpath(path)
     if not os.path.exists(path):
         raise FileNotFoundError(
             "rDNA mask FASTA not found: {}. Pass an existing file to "
-            "--rdna_mask_fasta, or omit it to use the bundled default at {}.".format(
-                path, DEFAULT_RDNA_CASSETTE_FASTA
-            )
+            "--rdna_mask_fasta, or omit it to use the one bundled for config "
+            "genome_build.".format(path)
         )
     return path
 

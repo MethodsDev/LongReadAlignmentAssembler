@@ -155,14 +155,14 @@ def test_prepare_takes_the_genes_out_of_the_annotation(data):
 
 
 def test_prepare_without_annotation_or_immune_genes_is_off(data):
-    # no annotation: the organism's bundled set (test_counted_genes_bundle.py), unless
-    # it is switched off or none is bundled for the organism
+    # no annotation: the genome build's bundled set (test_counted_genes_bundle.py),
+    # unless it is switched off or the build bundles none
     LRAA_Globals.config["count_only_genes_builtin"] = False
     assert CountedGenes.prepare(None, None, False, str(data["dir"] / "w")) is None
     LRAA_Globals.config["count_only_genes_builtin"] = True
-    LRAA_Globals.config["organism"] = "zebrafish"
+    LRAA_Globals.config["genome_build"] = "none"
     assert CountedGenes.prepare(None, None, False, str(data["dir"] / "w")) is None
-    LRAA_Globals.config["organism"] = "human"
+    LRAA_Globals.config["genome_build"] = "human-GRCh38"
     plain = data["dir"] / "plain.gtf"
     plain.write_text("".join(l for l in open(data["ref"]) if "PLAIN" in l))
     assert CountedGenes.prepare(str(plain), None, False, str(data["dir"] / "w")) is None
@@ -300,12 +300,19 @@ def test_merge_carries_the_union_of_count_only_models(data):
     assert sum(r["merged_transcript_id"] == "C.1" for r in track) == 2
 
 
-def test_rdna_sequence_follows_the_organism(caplog):
-    assert RdnaMask.resolve_rdna_fasta(None).endswith("human_rDNA_cassette.fa")
-    LRAA_Globals.config["organism"] = "mouse"
-    assert RdnaMask.resolve_rdna_fasta(None).endswith("mouse_rDNA_cassette.fa")
-    LRAA_Globals.config["organism"] = "arabidopsis"
+def test_rdna_sequence_follows_the_genome_build(caplog):
+    caplog.set_level("INFO")
+    assert RdnaMask.resolve_rdna_fasta(None).endswith("human-GRCh38/rDNA_unit.fa")
+    LRAA_Globals.config["genome_build"] = "mouse-GRCm38"
+    # both mouse builds share one unit (GRCm38's is a link to GRCm39's)
+    assert RdnaMask.resolve_rdna_fasta(None).endswith("mouse-GRCm39/rDNA_unit.fa")
+    LRAA_Globals.config["genome_build"] = "arabidopsis-TAIR10"
+    assert RdnaMask.resolve_rdna_fasta(None).endswith("arabidopsis-TAIR10/rDNA_unit.fa")
+    LRAA_Globals.config["genome_build"] = "none"
     assert RdnaMask.resolve_rdna_fasta(None) is None
+    assert "bundles no rDNA unit" in caplog.text
+    # an organism named by a caller (build_rdna_mask_bed.py --organism)
+    assert RdnaMask.resolve_rdna_fasta(None, "zebrafish") is None
     assert "no rDNA sequence is bundled" in caplog.text
     assert RdnaMask.build_rdna_mask_bed("x.fa", None) is None
     human = RdnaMask.DEFAULT_RDNA_CASSETTE_FASTA

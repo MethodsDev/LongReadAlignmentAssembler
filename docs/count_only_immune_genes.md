@@ -4,12 +4,12 @@ Off by default. Turn it on with
 
 ```
 --config_update '{"count_only_immune_genes": true}'          # human
---config_update '{"count_only_immune_genes": true, "organism": "mouse"}'
+--config_update '{"count_only_immune_genes": true, "genome_build": "mouse-GRCm39"}'
 ```
 
-or, in the workflows, with the inputs `count_only_immune_genes` and `organism`. The genes are
+or, in the workflows, with the inputs `count_only_immune_genes` and `genome_build`. The genes are
 recognized in the run's annotation (`--gtf`, or `count_only_genes_gtf`). A run with no
-annotation (de novo) uses the gene set bundled for the organism (see "Runs without an
+annotation (de novo) uses the gene set bundled for the genome build (see "Runs without an
 annotation").
 
 ## Why
@@ -79,22 +79,22 @@ the masked and the counted reads. The single-cell collated summary
 
 ## Runs without an annotation
 
-With no `--gtf` and no `count_only_genes_gtf`, LRAA uses the gene set bundled for config
-`organism` (`count_only_genes_builtin`, on by default):
+With no `--gtf` and no `count_only_genes_gtf`, LRAA uses the immune gene set of config
+`genome_build` (`resources/genome_builds/<build>/immune_genes.gtf.gz`; `count_only_genes_builtin`,
+on by default), or the annotation in config `count_only_genes_fallback_gtf` when set:
 
-- human: `resources/human_count_only_genes.GRCh38.gtf.gz`, the IG/TR genes and pseudogenes,
-  the genes inside the IG/TR locus spans and the MHC genes of GENCODE v47 (GRCh38), with all
-  their transcripts. It gives the same masks and counted models as the full annotation.
-- no other organism has one yet; give an annotation in `count_only_genes_gtf`.
+- `human-GRCh38`: GENCODE v47; `mouse-GRCm39`: GENCODE vM32; `mouse-GRCm38`: GENCODE vM25. Each
+  holds the IG/TR genes and pseudogenes, the genes inside the IG/TR locus spans and the MHC genes,
+  with all their transcripts, and gives the same masks and counted models as the full annotation.
+- `arabidopsis-TAIR10` and `none` have none: nothing is masked unless an annotation is given.
 
-The bundle is in GRCh38 coordinates and records its contig lengths. A genome with one of its
-contigs at another length (another assembly) stops the run with an error; a genome with none
-of its contigs masks nothing, with a warning. Rebuild a bundle with
-`util/misc/build_count_only_genes_bundle.py`.
+LRAA checks `--genome` against the build's chromosome lengths at startup and stops on another
+assembly (a much shorter chromosome is taken for a slice, with a warning). The bundle's contigs are matched to the genome's names (`chr14` or `14`). Sources and
+rebuilding: `resources/genome_builds/README.md`.
 
-Config `organism` selects the bundled rDNA sequence (`RdnaMask.RDNA_CASSETTE_FASTA_BY_ORGANISM`),
-the MHC gene names (`count_only_mhc_gene_names`) and this gene set
-(`CountedGenes.BUNDLED_GENES_GTF_BY_ORGANISM`) together.
+Config `genome_build` also selects the rDNA sequence and the organism, which picks the MHC gene
+names (`count_only_mhc_gene_names`); under `none` there is no organism and no MHC gene is
+counted unless config `organism` is set.
 
 ## What the output contains
 
@@ -117,10 +117,10 @@ names only the ones that had reads. Give the run the reference annotation in `co
 made the GTF. `LRAA-singlecell.wdl` (the deprecated wrapper) passes `initial_annot_gtf` as
 `count_only_genes_gtf`; `LRAA.wdl` uses `annot_gtf` unless `count_only_genes_gtf` is set.
 
-## Organism and rDNA
+## Genome build and rDNA
 
-`organism` also picks the rDNA sequence LRAA masks: human or mouse. For any other organism LRAA
-warns and masks no rDNA unless `--rdna_mask_fasta` gives its sequence.
+`genome_build` also picks the rDNA unit LRAA masks (human, mouse, Arabidopsis). Under `none` no
+rDNA is masked unless `--rdna_mask_fasta` (or config `rdna_mask_fasta`) gives a sequence.
 
 ## Limits
 

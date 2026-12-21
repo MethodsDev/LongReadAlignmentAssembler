@@ -129,13 +129,15 @@ workflow LRAA_wf {
         # are masked from isoform analysis and counted separately (LRAA config
         # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
         # is the reference annotation to recognize them in, for a run whose annot_gtf is
-        # LRAA's own output. With no annotation at all (de novo), LRAA uses the gene set
-        # bundled for the organism (human: GRCh38), refused for another assembly.
-        # organism (human, mouse, or another name) picks the MHC gene names, the bundled
-        # immune gene set and the rDNA sequence LRAA masks.
+        # LRAA's own output. With no annotation at all (de novo), LRAA uses the immune gene
+        # set bundled for genome_build.
         Boolean count_only_immune_genes = false
         File? count_only_genes_gtf
-        String organism = "human"
+        # LRAA config genome_build (pylib/GenomeBuild.py): human-GRCh38, mouse-GRCm39,
+        # mouse-GRCm38, arabidopsis-TAIR10, or none. Picks the bundled rDNA unit, immune
+        # gene set and MHC names, and the chromosome lengths the genome is checked
+        # against at startup; "none" (SIRVs, minigenomes, other assemblies) bundles nothing.
+        String genome_build = "human-GRCh38"
         Boolean quant_only = false
         # TSS cap calibration (v0.47.0): whether the library carries the untemplated-G
         # cap signature, and its baseline, decided ONCE on the whole bam before any
@@ -555,9 +557,10 @@ workflow LRAA_wf {
                 no_weight_reads_by_3prime_agreement = no_weight_reads_by_3prime_agreement,
                 config_update_json = effective_config_update_json,
                 gene_body_counts = gene_body_counts_run,
-                # count_only_immune_genes / organism are not forwarded: the standalone
-                # chunk pipeline cannot count the genes it would mask (ChunkedRun
-                # refuses the mode), and validate_scattering rejects by_chunk anyway.
+                # count_only_immune_genes is not forwarded: the standalone chunk
+                # pipeline cannot count the genes it would mask (ChunkedRun refuses the
+                # mode), and validate_scattering rejects by_chunk anyway.
+                genome_build = genome_build,
                 quant_only = quant_only,
                 HiFi = HiFi,
                 min_mapping_quality = min_mapping_quality,
@@ -734,7 +737,7 @@ workflow LRAA_wf {
                     gene_body_counts = gene_body_counts_run,
                     count_only_immune_genes = count_only_immune_genes,
                     count_only_genes_gtf = count_only_genes_gtf,
-                    organism = organism,
+                    genome_build = genome_build,
                     retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                     rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
                     cell_barcode_tag = cell_barcode_tag,
@@ -855,7 +858,7 @@ workflow LRAA_wf {
                 gene_body_counts = gene_body_counts_run,
                 count_only_immune_genes = count_only_immune_genes,
                 count_only_genes_gtf = count_only_genes_gtf,
-                organism = organism,
+                genome_build = genome_build,
                 retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                 rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
                 cell_barcode_tag = cell_barcode_tag,
@@ -1195,7 +1198,7 @@ workflow LRAA_wf {
             call SCTasks.build_rdna_mask_bed as sc_rdna_mask_bed {
                 input:
                     genome = referenceGenome,
-                    organism = organism,
+                    genome_build = genome_build,
                     docker = docker
             }
         }

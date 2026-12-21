@@ -48,6 +48,7 @@ import ReferenceSupport
 import Util_funcs
 import CpuBudget
 import CountedGenes
+import GenomeBuild
 import RdnaMask
 import GeneBodyAssigner
 import LRAA_Globals
@@ -1389,7 +1390,8 @@ def main():
         type=str,
         default=None,
         help="FASTA of ribosomal-DNA-repeat sequence to mask reads against, in place of "
-        "the bundled human rDNA cassette (resources/human_rDNA_cassette.fa). Reads whose "
+        "the rDNA unit bundled for config genome_build (resources/genome_builds/<build>/"
+        "rDNA_unit.fa; human-GRCh38 by default). Reads whose "
         "alignment overlaps a minimap2 hit of this sequence against --genome are excluded "
         "from splice-graph construction, coverage normalization, and quantification, "
         "wherever quant_discard_reason is consulted. Mutually exclusive with "
@@ -2387,6 +2389,18 @@ def main():
     # apply generic config overrides last so they take precedence
     _apply_config_update_file(LRAA_Globals.config, args)
 
+    # The genome build preset (pylib/GenomeBuild.py): settles genome_build and organism,
+    # then, in the top-level process only, checks --genome's chromosome lengths against
+    # the build's (a chunk worker's mini-genome is a slice; the top level checked it).
+    GenomeBuild.resolve(
+        _load_config_update_file(args.config_update) if args.config_update else ()
+    )
+    if not os.environ.get("LRAA_CHUNKED_PIPELINE_WORKER"):
+        try:
+            GenomeBuild.check_genome(GenomeBuild.fai_lengths(args.genome))
+        except GenomeBuild.GenomeBuildMismatch as e:
+            sys.exit("Error: {}".format(e))
+
     # A --config_update file is the one thing that can turn transcriptome rescue off
     # AFTER the block above derived streaming rescue from argv, which would leave
     # streaming rescue on for a run that has no rescue at all -- and in chunked mode
@@ -2475,21 +2489,16 @@ def main():
     if os.environ.get(ChunkedRun.WORKER_ENV):
         CountedGenes.activate_mask(LRAA_Globals.config["counted_genes_mask_bed"])
     elif CountedGenes.enabled():
-        with pysam.FastaFile(genome_fasta_filename) as _fa:
-            _genome_lengths = dict(zip(_fa.references, _fa.lengths))
-        try:
-            COUNTED_GENES_RUN = CountedGenes.prepare(
-                input_gtf,
-                LRAA_Globals.config["count_only_genes_gtf"],
-                QUANT_ONLY,
-                os.path.join(
-                    os.path.dirname(os.path.abspath(output_prefix)),
-                    "__{}.counted_genes".format(_safe_token(os.path.basename(output_prefix))),
-                ),
-                genome_lengths=_genome_lengths,
-            )
-        except CountedGenes.BundleAssemblyMismatch as e:
-            sys.exit("Error, count_only_immune_genes: {}".format(e))
+        COUNTED_GENES_RUN = CountedGenes.prepare(
+            input_gtf,
+            LRAA_Globals.config["count_only_genes_gtf"],
+            QUANT_ONLY,
+            os.path.join(
+                os.path.dirname(os.path.abspath(output_prefix)),
+                "__{}.counted_genes".format(_safe_token(os.path.basename(output_prefix))),
+            ),
+            genome_lengths=GenomeBuild.fai_lengths(genome_fasta_filename),
+        )
         if COUNTED_GENES_RUN is not None:
             if input_gtf:
                 input_gtf = args.gtf = COUNTED_GENES_RUN.gtf

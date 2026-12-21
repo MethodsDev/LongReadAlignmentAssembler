@@ -130,21 +130,6 @@ def gene_set_label(kind):
 _GENE_ID_PREFIX = {"human": "ENSG0", "mouse": "ENSMUSG"}
 
 
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-# config "organism" -> its bundled count-only gene annotation, used when a run has no
-# annotation (de novo) and count_only_genes_gtf is unset. Built from a reference
-# annotation by util/misc/build_count_only_genes_bundle.py (resources/README.md).
-# Keyed like RdnaMask.RDNA_CASSETTE_FASTA_BY_ORGANISM, so config "organism" selects both.
-BUNDLED_GENES_GTF_BY_ORGANISM = {
-    "human": os.path.join(_REPO_ROOT, "resources", "human_count_only_genes.GRCh38.gtf.gz"),
-}
-
-
-class BundleAssemblyMismatch(Exception):
-    pass
-
-
 def bundle_header(path):
     """{'organism', 'assembly', 'source', 'contig_lengths': {contig: length}} of a bundle."""
     info = {"contig_lengths": {}}
@@ -160,48 +145,68 @@ def bundle_header(path):
     return info
 
 
-def bundled_genes_gtf(genome_lengths=None, species=None):
-    """The bundled annotation for this organism, or None (none bundled, disabled, or no
-    contig of the genome is one of the bundle's).
+def bundled_genes_gtf(genome_lengths=None, work_dir=None):
+    """The fallback annotation for a run with none: config count_only_genes_fallback_gtf,
+    else the immune gene set bundled for config genome_build (GenomeBuild.immune_gtf).
+    None when switched off (count_only_genes_builtin), when the build bundles none
+    (arabidopsis-TAIR10, none), or when no contig of it is in the genome.
 
-    ``genome_lengths`` ({contig: length} of --genome): a contig of the bundle present in
-    the genome at another length means another assembly, and raises
-    BundleAssemblyMismatch: the bundle's coordinates would mask the wrong bases.
+    The build's assembly is checked against ``genome_lengths``
+    (GenomeBuild.check_genome; GenomeBuildMismatch on another assembly). Contig names are matched across naming styles (chr1 /
+    1, chrM / MT): when the genome spells them differently from the bundle, a renamed
+    copy is written to ``work_dir`` and returned.
     """
+    import GenomeBuild
+
     if not LRAA_Globals.config.get("count_only_genes_builtin", True):
         return None
-    species = species or organism()
-    path = BUNDLED_GENES_GTF_BY_ORGANISM.get(species)
-    if path is None:
-        logger.warning(
-            "count_only_immune_genes: no annotation, and no count-only gene set is bundled "
-            "for organism '%s' (bundled: %s); give one in config count_only_genes_gtf",
-            species, ", ".join(sorted(BUNDLED_GENES_GTF_BY_ORGANISM)),
-        )
-        return None
-    if genome_lengths is not None:
-        info = bundle_header(path)
-        shared = [c for c in info["contig_lengths"] if c in genome_lengths]
-        wrong = [
-            "{} ({} in the bundle, {} in the genome)".format(
-                c, info["contig_lengths"][c], genome_lengths[c])
-            for c in shared if genome_lengths[c] != info["contig_lengths"][c]
-        ]
-        if wrong:
-            raise BundleAssemblyMismatch(
-                "the bundled count-only gene set ({}, {} {}) does not match this genome: "
-                "{}. Give an annotation of this genome's assembly in config "
-                "count_only_genes_gtf, or set count_only_genes_builtin to false.".format(
-                    path, info.get("assembly"), info.get("source"), "; ".join(wrong))
-            )
-        if not shared:
+    path = LRAA_Globals.config.get("count_only_genes_fallback_gtf")
+    if not path:
+        build = GenomeBuild.name()
+        path = GenomeBuild.immune_gtf(build)
+        if path is not None and genome_lengths is not None:
+            # LRAA checked this at startup; a direct caller gets the same guard
+            GenomeBuild.check_genome(genome_lengths, build)
+        if path is None:
             logger.warning(
-                "count_only_immune_genes: no contig of the bundled %s gene set (%s) is in "
-                "this genome; nothing is masked",
-                info.get("assembly"), ", ".join(sorted(info["contig_lengths"])),
+                "count_only_immune_genes: the run has no annotation and genome_build %s "
+                "bundles no immune gene set; nothing is masked. Give one in config "
+                "count_only_genes_gtf or count_only_genes_fallback_gtf", build,
             )
             return None
-    return path
+    if genome_lengths is None:
+        return path
+    contigs = set()
+    with _open(path) as fh:
+        for line in fh:
+            if not line.startswith("#"):
+                contigs.add(line.split("\t", 1)[0])
+    names = GenomeBuild.match_contigs(sorted(contigs), genome_lengths)
+    if not names:
+        logger.warning(
+            "count_only_immune_genes: no contig of %s (%s) is in this genome; nothing is "
+            "masked", path, ", ".join(sorted(contigs)),
+        )
+        return None
+    if all(k == v for k, v in names.items()):
+        return path
+    os.makedirs(work_dir, exist_ok=True)
+    token = hashlib.sha256(
+        (os.path.realpath(path) + repr(sorted(names.items()))).encode()
+    ).hexdigest()[:12]
+    renamed = os.path.join(work_dir, "fallback_genes.{}.gtf".format(token))
+    if not os.path.exists(renamed):
+        tmp = renamed + "." + uuid.uuid4().hex
+        with _open(path) as fh, open(tmp, "wt") as ofh:
+            for line in fh:
+                if line.startswith("#"):
+                    continue
+                c, rest = line.split("\t", 1)
+                if c in names:
+                    ofh.write(names[c] + "\t" + rest)
+        os.replace(tmp, renamed)
+    logger.info("count-only genes: %s with contigs renamed to the genome's: %s", path, renamed)
+    return renamed
 
 
 def enabled():
@@ -209,7 +214,8 @@ def enabled():
 
 
 def organism():
-    return str(LRAA_Globals.config.get("organism") or "human").strip().lower()
+    # None under genome_build "none": no organism, so no MHC names
+    return str(LRAA_Globals.config.get("organism") or "").strip().lower()
 
 
 def _open(path, mode="rt"):
@@ -416,8 +422,8 @@ def scan_gtf(gtf_path, species=None, extra=None):
     if ids_seen and species in _GENE_ID_PREFIX and not ids_seen.get(species):
         logger.warning(
             "config organism is '%s' but the gene ids of %s are from %s; the MHC gene "
-            "names and the rDNA sequence are chosen by organism. Set it with "
-            "--config_update.",
+            "names and the rDNA sequence follow config genome_build (and organism). "
+            "Set it with --config_update.",
             species, gtf_path, ",".join(sorted(ids_seen)),
         )
     return found
@@ -548,11 +554,11 @@ def prepare(gtf, reference_gtf, quant_only, work_dir, genome_lengths=None):
     recognized in. It matters when --gtf is LRAA's own output, as in a quant-only run
     against an earlier LRAA GTF: such a GTF names only genes some read reached, so the
     reference annotation is needed to mask the same spans as the run that made it.
-    Without it --gtf is used, and with neither (de novo) the organism's bundled set
-    (bundled_genes_gtf), checked against ``genome_lengths``.
+    Without it --gtf is used, and with neither (de novo) the genome build's bundled set
+    (bundled_genes_gtf), its contigs named as in ``genome_lengths``.
     """
     if not reference_gtf and not gtf:
-        reference_gtf = bundled_genes_gtf(genome_lengths)
+        reference_gtf = bundled_genes_gtf(genome_lengths, work_dir)
         if reference_gtf:
             logger.info("count-only genes: no annotation; using the bundled %s", reference_gtf)
     source = reference_gtf or gtf

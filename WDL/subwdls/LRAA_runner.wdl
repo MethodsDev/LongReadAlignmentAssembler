@@ -61,13 +61,15 @@ task LRAA_runner_task {
         # are masked from isoform analysis and counted separately (LRAA config
         # count_only_immune_genes, docs/count_only_immune_genes.md). count_only_genes_gtf
         # is the reference annotation to recognize them in, for a run whose annot_gtf is
-        # LRAA's own output. With no annotation at all (de novo), LRAA uses the gene set
-        # bundled for the organism (human: GRCh38), refused for another assembly.
-        # organism (human, mouse, or another name) picks the MHC gene names, the bundled
-        # immune gene set and the rDNA sequence LRAA masks.
+        # LRAA's own output. With no annotation at all (de novo), LRAA uses the immune gene
+        # set bundled for genome_build.
         Boolean count_only_immune_genes = false
         File? count_only_genes_gtf
-        String organism = "human"
+        # LRAA config genome_build (pylib/GenomeBuild.py): human-GRCh38, mouse-GRCm39,
+        # mouse-GRCm38, arabidopsis-TAIR10, or none. Picks the bundled rDNA unit, immune
+        # gene set and MHC names, and the chromosome lengths the genome is checked
+        # against at startup; "none" (SIRVs, minigenomes, other assemblies) bundles nothing.
+        String genome_build = "human-GRCh38"
         Float? min_alt_splice_freq
         Float? min_alt_unspliced_freq
 
@@ -160,7 +162,7 @@ task LRAA_runner_task {
         Int progress_tail_chars = 5000
     }
     # whether the task adds keys of its own to config_update_json
-    Boolean merge_config = gene_body_counts || count_only_immune_genes || organism != "human"
+    Boolean merge_config = gene_body_counts || count_only_immune_genes || genome_build != "human-GRCh38"
 
 
     # Memory when the caller does not say. Peak is the number of chunks running at once
@@ -339,8 +341,8 @@ text = open(path).read().strip()
 cfg = json.loads(text) if text else {}
 if "~{gene_body_counts}" == "true":
     cfg["gene_body_counts"] = True
-if "~{organism}" != "human":
-    cfg["organism"] = "~{organism}"
+if "~{genome_build}" != "human-GRCh38":
+    cfg.setdefault("genome_build", "~{genome_build}")
 if "~{count_only_immune_genes}" == "true":
     cfg["count_only_immune_genes"] = True
     if "~{default='' count_only_genes_gtf}":
@@ -574,7 +576,7 @@ workflow LRAA_runner {
         Boolean gene_body_counts = false
         Boolean count_only_immune_genes = false
         File? count_only_genes_gtf
-        String organism = "human"
+        String genome_build = "human-GRCh38"
         Float? min_alt_splice_freq
         Float? min_alt_unspliced_freq
 
@@ -632,7 +634,7 @@ workflow LRAA_runner {
             gene_body_counts=gene_body_counts,
             count_only_immune_genes=count_only_immune_genes,
             count_only_genes_gtf=count_only_genes_gtf,
-            organism=organism,
+            genome_build=genome_build,
             min_alt_splice_freq=min_alt_splice_freq,
             min_alt_unspliced_freq=min_alt_unspliced_freq,
             cell_barcode_tag = cell_barcode_tag,

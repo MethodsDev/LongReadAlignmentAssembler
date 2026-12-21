@@ -6,13 +6,13 @@ util/sc/site_usage/classify_site_pairs_by_splicing.py, util/sc/diff_iso_usage/al
 ...). With it they discard the reads LRAA discards: alignments overlapping rDNA-repeat copies in the
 genome (pylib/RdnaMask.py).
 
-LRAA aligns an rDNA repeat-unit fasta (by default the bundled human cassette,
-resources/human_rDNA_cassette.fa) to the genome with minimap2, keeps hits of at least
+LRAA aligns an rDNA repeat-unit fasta (by default the one bundled for the genome build,
+resources/genome_builds/<build>/rDNA_unit.fa; human-GRCh38 by default) to the genome with minimap2, keeps hits of at least
 rdna_mask_min_hit_length bp at rdna_mask_min_per_id % identity, pads them by rdna_mask_pad bp and
 merges them. This script calls the same code with LRAA's default settings, so its bed is the one an
 LRAA run on that genome uses (a local LRAA run also leaves it in
-__<output_prefix>.rdna_mask_cache/rdna_mask.<key>.bed). For another organism give its rDNA unit with
---rdna_mask_fasta, as for LRAA.
+__<output_prefix>.rdna_mask_cache/rdna_mask.<key>.bed). Pick the build with --genome_build, or
+give another rDNA unit with --rdna_mask_fasta, as for LRAA.
 
 Needs minimap2 on the PATH. Aligning the ~43 kb cassette to GRCh38 takes about 1.5 min on 4 threads
 and 14 GB of memory (minimap2 indexes the genome). LRAA.wdl in single_cell mode emits this bed
@@ -28,6 +28,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "pylib"))
+import GenomeBuild  # noqa: E402
 import RdnaMask  # noqa: E402
 
 
@@ -36,16 +37,24 @@ def main():
     p.add_argument("--genome", required=True, help="genome fasta, the one the reads were aligned to")
     p.add_argument("--output", required=True, help="output bed (contig, start, end)")
     p.add_argument("--rdna_mask_fasta", default=None,
-                   help=f"rDNA repeat-unit fasta (default: {RdnaMask.DEFAULT_RDNA_CASSETTE_FASTA})")
+                   help="rDNA repeat-unit fasta (default: the one bundled for --genome_build)")
+    p.add_argument("--genome_build", default=GenomeBuild.DEFAULT_BUILD,
+                   choices=sorted(GenomeBuild.BUILDS),
+                   help="use the rDNA unit bundled for this genome build (default: %(default)s); "
+                   "'none': the bed is empty unless --rdna_mask_fasta is given")
     p.add_argument("--organism", default=None,
-                   help="use the rDNA unit bundled for this organism (human or mouse; default: human); "
-                   "for any other name the bed is empty unless --rdna_mask_fasta is given")
+                   help="older form: the rDNA unit bundled for this organism (human, mouse, "
+                   "arabidopsis); overrides --genome_build")
     p.add_argument("--CPU", type=int, default=4, help="minimap2 threads")
     a = p.parse_args()
 
     if not os.path.exists(a.genome):
         sys.exit(f"genome fasta not found: {a.genome}")
-    fasta = RdnaMask.resolve_rdna_fasta(a.rdna_mask_fasta, a.organism)
+    fasta = RdnaMask.resolve_rdna_fasta(a.rdna_mask_fasta, a.organism, a.genome_build)
+    if fasta is None:
+        open(a.output, "w").close()
+        print(f"no rDNA unit for genome_build {a.genome_build}: wrote an empty mask {a.output}", file=sys.stderr)
+        return
     with tempfile.TemporaryDirectory(prefix="rdna_mask.", dir=os.path.dirname(os.path.abspath(a.output))) as tmp:
         bed = RdnaMask.build_rdna_mask_bed(a.genome, fasta, cache_dir=tmp, threads=a.CPU)
         if bed is None:

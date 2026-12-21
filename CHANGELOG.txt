@@ -14,6 +14,22 @@ outputs are gone.
   first; monoexonic models (where the check is deferred to transcript filtering) and sites from
   an input annotation are unaffected.
 
+- Genome build presets: config genome_build (workflow input of the same name; default
+  human-GRCh38) selects the bundled resources of one assembly in resources/genome_builds/: the
+  rDNA repeat unit for the rDNA read mask, the immune gene set used in runs with no annotation,
+  the organism (MHC gene names) and the chromosome lengths --genome is checked against at
+  startup. Values: human-GRCh38, mouse-GRCm39, mouse-GRCm38, arabidopsis-TAIR10 (Arabidopsis
+  45S rDNA unit, no immune genes), and none (synthetic or targeted references such as SIRVs or
+  minigenomes, and assemblies with no preset: no rDNA mask, no immune gene set, no length
+  check). A genome with a chromosome (chr1, 1 or Chr1) longer than the build's, or shorter by
+  less than 10%, stops the run with a message naming the setting; a much shorter one is taken
+  for a slice (minigenome) with a warning. Settings on top of a preset, also under none:
+  rdna_mask_fasta / --rdna_mask_fasta, count_only_genes_fallback_gtf, count_only_genes_builtin,
+  organism, --no_rdna_mask. Config organism set without genome_build picks that organism's
+  build: human -> human-GRCh38, mouse -> mouse-GRCm39, any other -> none. The bundled rDNA FASTAs moved from
+  resources/{human,mouse}_rDNA_cassette.fa to resources/genome_builds/<build>/rDNA_unit.fa.
+  util/build_rdna_mask_bed.py takes --genome_build.
+
 - Immune genes can be counted apart from isoform analysis (config count_only_immune_genes, off by
   default; workflow input of the same name). Immunoglobulin, T-cell receptor and MHC genes
   recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
@@ -25,14 +41,10 @@ outputs are gone.
   count_only_ig_tr_loci, count_only_ig_tr_constant_name_regex,
   count_only_locus_exclude_name_regex, count_only_locus_max_gap_bp,
   count_only_locus_count_embedded_genes, count_only_mhc_gene_names. Runs with no annotation
-  (de novo) use the gene set bundled for config organism (human: GRCh38, from GENCODE v47;
-  resources/human_count_only_genes.GRCh38.gtf.gz), refused for a genome of another assembly;
-  config count_only_genes_builtin turns it off. The collated single-cell
+  (de novo) use the immune gene set bundled for config genome_build (below), or the annotation
+  in config count_only_genes_fallback_gtf; config count_only_genes_builtin turns it off. The collated single-cell
   read-assignment summary keeps the counted_genes rows (level counted_genes). See
   docs/count_only_immune_genes.md.
-- config organism (default human; mouse is also bundled) picks the rDNA sequence to mask and the MHC
-  gene names. Set to any other name, no rDNA is masked unless --rdna_mask_fasta is given. Runs that
-  do not set it behave as before.
 - An explicit --min_per_id is now kept under --HiFi.
 - Gene symbols: an LRAA gene overlapping several reference genes is named after the one holding most
   of its reads, and an IG/TR constant gene goes before V, D and J segments.

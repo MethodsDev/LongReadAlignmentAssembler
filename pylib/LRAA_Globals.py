@@ -120,9 +120,8 @@ config = {
     # a run that hits one of these loci pays the cost regardless of whether the
     # investigator was looking for it; --no_rdna_mask opts out.
     "rdna_mask_enabled": True,
-    # None -> RdnaMask.DEFAULT_RDNA_CASSETTE_FASTA (bundled human rDNA repeat unit,
-    # resources/human_rDNA_cassette.fa); set from --rdna_mask_fasta for a different
-    # organism's cassette.
+    # None -> the rDNA unit bundled for genome_build (pylib/GenomeBuild.py); set it (or
+    # --rdna_mask_fasta) to use another sequence, also under genome_build "none".
     "rdna_mask_fasta": None,
     # Bases of clearance added on each side of a cassette-vs-genome alignment hit
     # before it becomes an excluded region, absorbing alignment-boundary slop
@@ -152,9 +151,17 @@ config = {
     # here so every consumer converges on one built-once mask without threading it
     # through every call site by hand.
     "rdna_mask_intervals": None,
-    # The organism, which picks the bundled rDNA sequence (RdnaMask) and the MHC gene
-    # names (CountedGenes): "human" or "mouse". Any other name is accepted; no rDNA is
-    # masked for it unless --rdna_mask_fasta gives its sequence.
+    # The genome build preset (pylib/GenomeBuild.py, resources/genome_builds/): picks the
+    # bundled rDNA unit, the bundled count-only immune gene set used when a run has no
+    # annotation, the organism (MHC gene names) and the chromosome lengths --genome is
+    # checked against at startup. "human-GRCh38", "mouse-GRCm39", "mouse-GRCm38",
+    # "arabidopsis-TAIR10", or "none" (synthetic or targeted references, assemblies
+    # with no preset: no rDNA mask, no immune fallback, no length check). Each piece can
+    # be overridden: rdna_mask_fasta, count_only_genes_fallback_gtf, organism.
+    "genome_build": "human-GRCh38",
+    # Follows genome_build ("human", "mouse", "arabidopsis"; None under "none") unless
+    # set. Set alone, without genome_build, it picks that organism's default build
+    # (human-GRCh38, mouse-GRCm39; other names: none), as before genome_build existed.
     "organism": "human",
     #
     ####################################
@@ -164,10 +171,11 @@ config = {
     # are counted separately, by exon overlap, with no identity floor, intron limit or
     # EM; the counts are folded into the run's outputs. Needs an annotation.
     "count_only_immune_genes": False,
-    # With no annotation at all (de novo) and count_only_genes_gtf unset, use the gene set
-    # bundled for "organism" (human: GRCh38, from GENCODE; resources/README.md). It is
-    # refused for a genome whose contigs differ in length from the bundle's assembly.
+    # With no annotation at all (de novo) and count_only_genes_gtf unset, use the immune
+    # gene set bundled for genome_build (resources/genome_builds/<build>/
+    # immune_genes.gtf.gz), or count_only_genes_fallback_gtf when set. False: none.
     "count_only_genes_builtin": True,
+    "count_only_genes_fallback_gtf": None,
     # Annotation to recognize the genes in when --gtf is not it, e.g. a quant-only run
     # against LRAA's own GTF, which names only the genes that had reads and so cannot
     # give locus spans. None: --gtf.

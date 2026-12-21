@@ -86,7 +86,7 @@ The file names are examples; use the workflow outputs named in the table above.
 python3 $LRAA_HOME/util/build_rdna_mask_bed.py --genome $GENOME --output $RDNA_MASK --CPU 4
 ```
 
-Build it on the whole genome given to LRAA: which copies are found depends on the whole genome. It needs `minimap2` and takes about 1.5 min and 14 GB of memory for GRCh38. For another organism, give its rDNA repeat unit with `--rdna_mask_fasta`. Without a mask, drop `--rdna_mask_bed` from steps 2 and 5 below.
+Build it on the whole genome given to LRAA: which copies are found depends on the whole genome. It needs `minimap2` and takes about 1.5 min and 14 GB of memory for GRCh38. For another genome build, pass `--genome_build` (`mouse-GRCm39`, `mouse-GRCm38`, `arabidopsis-TAIR10`), or give an rDNA repeat unit with `--rdna_mask_fasta`. Without a mask, drop `--rdna_mask_bed` from steps 2 and 5 below.
 
 ### TSS / PolyA site usage
 

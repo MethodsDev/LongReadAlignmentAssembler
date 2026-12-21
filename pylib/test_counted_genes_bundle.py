@@ -1,7 +1,7 @@
 """The bundled count-only gene set: immune counting in runs with no annotation.
 
-resources/human_count_only_genes.GRCh38.gtf.gz is GENCODE v47's IG/TR genes and
-pseudogenes, the genes inside the IG/TR locus spans, and the MHC genes
+resources/genome_builds/<build>/immune_genes.gtf.gz: for human-GRCh38, GENCODE v47's
+IG/TR genes and pseudogenes, the genes inside the IG/TR locus spans, and the MHC genes
 (util/misc/build_count_only_genes_bundle.py). LRAA uses it when a run has no annotation
 and count_only_genes_gtf is unset, and refuses it for a genome of another assembly.
 """
@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import CountedGenes  # noqa: E402
+import GenomeBuild  # noqa: E402
 import LRAA_Globals  # noqa: E402
 
 
@@ -27,7 +28,7 @@ def clean_config():
 
 
 def _bundle():
-    return CountedGenes.BUNDLED_GENES_GTF_BY_ORGANISM["human"]
+    return GenomeBuild.immune_gtf("human-GRCh38")
 
 
 def test_human_bundle_header_names_its_assembly():
@@ -74,21 +75,42 @@ def test_bundle_is_not_used_when_the_run_has_an_annotation(tmp_path):
 
 
 def test_another_assembly_is_refused(tmp_path):
-    with pytest.raises(CountedGenes.BundleAssemblyMismatch, match="chr22"):
+    with pytest.raises(GenomeBuild.GenomeBuildMismatch, match="chr22"):
         CountedGenes.prepare(None, None, False, str(tmp_path / "w"),
                              genome_lengths={"chr22": 51304566})  # hg19
 
 
 def test_genome_without_bundle_contigs_masks_nothing(tmp_path):
     assert CountedGenes.prepare(None, None, False, str(tmp_path / "w"),
-                                genome_lengths={"22": 50818468, "HLABC": 120000}) is None
+                                genome_lengths={"SIRV1": 12000, "HLABC": 120000}) is None
 
 
-def test_switch_and_organism_select_the_bundle():
+def test_switch_and_genome_build_select_the_bundle(tmp_path):
     LRAA_Globals.config["count_only_genes_builtin"] = False
     assert CountedGenes.bundled_genes_gtf({"chr22": 50818468}) is None
     LRAA_Globals.config["count_only_genes_builtin"] = True
-    LRAA_Globals.config["organism"] = "mouse"
-    assert CountedGenes.bundled_genes_gtf({"chr22": 50818468}) is None
-    LRAA_Globals.config["organism"] = "human"
+    for build in ("arabidopsis-TAIR10", "none"):
+        LRAA_Globals.config["genome_build"] = build
+        assert CountedGenes.bundled_genes_gtf({"chr22": 50818468}) is None
+    LRAA_Globals.config["genome_build"] = "mouse-GRCm39"
+    assert CountedGenes.bundled_genes_gtf({"chr12": 120092757}) == GenomeBuild.immune_gtf("mouse-GRCm39")
+    LRAA_Globals.config["genome_build"] = "human-GRCh38"
     assert CountedGenes.bundled_genes_gtf({"chr22": 50818468}) == _bundle()
+    # an explicit fallback annotation beats the preset, also under none
+    own = tmp_path / "own.gtf"
+    own.write_text('chr22\tT\texon\t1\t100\t.\t+\t.\tgene_id "g"; transcript_id "t";\n')
+    LRAA_Globals.config["genome_build"] = "none"
+    LRAA_Globals.config["count_only_genes_fallback_gtf"] = str(own)
+    assert CountedGenes.bundled_genes_gtf({"chr22": 50818468}) == str(own)
+
+
+def test_bundle_contigs_follow_the_genome_naming(tmp_path):
+    # an Ensembl-named genome (22, not chr22): a renamed copy is used
+    p = CountedGenes.bundled_genes_gtf({"22": 50818468, "6": 170805979}, str(tmp_path))
+    assert p != _bundle() and p.startswith(str(tmp_path))
+    contigs = {l.split("\t")[0] for l in open(p)}
+    assert contigs == {"22", "6"}
+    gs = CountedGenes.scan_gtf(p, species="human", extra=set())
+    assert gs.loci[("IGL", "22", "+")] == [(22030934, 22923034)]
+    # the same inputs give the same file
+    assert CountedGenes.bundled_genes_gtf({"22": 50818468, "6": 170805979}, str(tmp_path)) == p
