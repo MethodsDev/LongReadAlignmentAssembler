@@ -1870,7 +1870,10 @@ def filter_internally_primed_transcripts(
         for known_transcript in known_transcripts:
             if known_transcript.get_strand() == contig_strand:
                 ip = known_transcript.get_likely_internal_primed()
-                if ip is True or ip == "True":
+                # an A-rich end kept by a sparing rule (PolyA_IP_spared) still endorses
+                if (
+                    ip is True or ip == "True"
+                ) and known_transcript.get_polyA_IP_spared() is None:
                     continue
                 transcript_lend, transcript_rend = known_transcript.get_coords()
                 known_3prime_end = (

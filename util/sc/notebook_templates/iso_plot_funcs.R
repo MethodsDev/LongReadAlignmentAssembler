@@ -1503,7 +1503,13 @@ get_alt_termini_support = function(dtu_results,
     isoform_read_support = get_isoform_read_support(cluster_quant_expr_tarball, transcript_id_mapping_tsv) %>%
         select(transcript_id, uniq_reads, all_reads, uniq_FSM_reads)
 
-    isoform_termini = gtf_parsed %>% filter(feature == "transcript") %>%
+    isoform_termini = gtf_parsed %>% filter(feature == "transcript")
+    # PolyA_IP_spared: an A-rich 3' end kept by a sparing rule (PAS_dominant) is not
+    # treated as internally primed; GTFs from before the attribute lack the column
+    if (! "PolyA_IP_spared" %in% colnames(isoform_termini)) {
+        isoform_termini$PolyA_IP_spared = NA_character_
+    }
+    isoform_termini = isoform_termini %>%
         transmute(transcript_id,
                   TSS_pos = if_else(strand == "+", as.integer(start), as.integer(end)),
                   PolyA_pos = if_else(strand == "+", as.integer(end), as.integer(start)),
@@ -1511,7 +1517,7 @@ get_alt_termini_support = function(dtu_results,
                   PolyA_read_count = coalesce(as.numeric(PolyA_read_count), 0),
                   PolyA_called = coalesce(PolyA == "True", FALSE),
                   PAS = coalesce(PAS, "none"),
-                  internal_priming = coalesce(InternalPriming == "True", FALSE)) %>%
+                  internal_priming = coalesce(InternalPriming == "True", FALSE) & is.na(PolyA_IP_spared)) %>%
         left_join(isoform_read_support, by = "transcript_id") %>%
         mutate(across(c(uniq_reads, all_reads, uniq_FSM_reads), ~ coalesce(.x, 0)),
                uniq_read_frac = uniq_reads / pmax(all_reads, 1),

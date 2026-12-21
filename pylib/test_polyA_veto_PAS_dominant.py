@@ -239,3 +239,41 @@ def test_spared_attribute_round_trips_through_a_gtf(tmp_path):
     (t,) = GTF_contig_to_transcripts.parse_GTF_to_Transcripts(str(gtf_path))["chr1"]
     assert t.get_polyA_IP_spared() == "PAS_dominant"
     assert t.to_GTF_format().count('PolyA_IP_spared "PAS_dominant"') == 1
+
+
+def test_spared_reason_survives_lightening_before_the_gtf_is_written():
+    """Real runs lighten transcripts (drop the multipath) before writing the GTF; the
+    reason must already be on the transcript by then."""
+    import MultiPath
+
+    site = PolyAsite("chr1", 1000, 1000, "+", 50)
+    site.set_pas_provisional()
+
+    class _SG:
+        def get_contig_acc(self):
+            return "chr1"
+
+        def get_contig_strand(self):
+            return "+"
+
+        def get_node_obj_via_id(self, node_id):
+            assert node_id == site.get_id()
+            return site
+
+    class _MP:
+        def get_splice_graph(self):
+            return _SG()
+
+        def get_exon_segments(self):
+            return [[900, 1000]]
+
+        def get_simple_path(self):
+            return ["E:1", site.get_id()]
+
+    t = MultiPath.MultiPath.toTranscript(_MP())
+    t.set_gene_id("g1")
+    t.set_transcript_id("t1")
+    t.lighten()
+    assert t._multipath is None
+    assert t.get_polyA_IP_spared() == "PAS_dominant"
+    assert 'PolyA_IP_spared "PAS_dominant"' in t.to_GTF_format()
