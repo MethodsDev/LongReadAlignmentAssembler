@@ -2686,9 +2686,13 @@ class LRAA:
                         splice_graph.get_node_obj_via_id(node_id).get_read_support()
                     )
                 elif node_id.startswith("POLYA:"):
-                    transcript.set_PolyA_read_count(
-                        splice_graph.get_node_obj_via_id(node_id).get_read_support()
-                    )
+                    polyA_obj = splice_graph.get_node_obj_via_id(node_id)
+                    transcript.set_PolyA_read_count(polyA_obj.get_read_support())
+                    # as in MultiPath.toTranscript; never cleared here, since a graph
+                    # rebuilt from models does not re-derive the sparing
+                    ip_spared = polyA_obj.get_ip_spared()
+                    if ip_spared is not None:
+                        transcript.set_polyA_IP_spared(ip_spared)
 
             if kept_boundary is not None:
                 transcript.set_boundary_annotations(kept_boundary)
