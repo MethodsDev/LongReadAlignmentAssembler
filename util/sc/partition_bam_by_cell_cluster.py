@@ -122,10 +122,7 @@ def main():
             # then gets a cluster literally named "cluster" holding one barcode
             # named "cell_barcode", which matches no read. The partitioner
             # materializes an empty bam for every cluster by design, so that
-            # phantom reaches a per-cluster LRAA run as a header-only bam and
-            # dies on `count_reads_from_bam`'s "no reads counted" assertion.
-            # Observed as LRAA_by_cluster-27 / test_sc_wdl.cluster.bam in the
-            # sc_full_pipe cluster-guided run.
+            # phantom would be emitted as a header-only bam.
             #
             # Matched on the EXACT first line rather than dropped positionally:
             # this argument is documented as headerless and the fixed-cluster

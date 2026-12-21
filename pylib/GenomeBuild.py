@@ -145,7 +145,7 @@ def match_contigs(names, genome_contigs):
 SLICE_MAX_FRACTION = 0.9
 
 
-def check_genome(genome_lengths, build=None):
+def check_genome(genome_lengths, build=None, log=True):
     """Compare the build's chromosome lengths with --genome's ({contig: length}).
 
     Returns the number of chromosomes whose length matches exactly. A chromosome of the
@@ -154,7 +154,8 @@ def check_genome(genome_lengths, build=None):
     GenomeBuildMismatch. A chromosome much shorter than the build's is a slice
     (minigenome, test region) and is not held against it. A genome with none of the
     build's chromosomes (SIRVs, a renamed slice) is not comparable and passes with a
-    warning.
+    warning. ``log`` False: raise on a mismatch but log nothing (a second check of a
+    genome LRAA checked at startup).
     """
     b = name(build)
     expected = contig_lengths(b)
@@ -179,6 +180,8 @@ def check_genome(genome_lengths, build=None):
                 ", ".join(sorted(k for k in BUILDS if k != "none")),
             )
         )
+    if not log:
+        return same
     if slices:
         logger.warning(
             "genome_build %s: %s %s much shorter than in %s; taken for a slice of it "

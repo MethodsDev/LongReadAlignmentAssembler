@@ -165,7 +165,7 @@ def bundled_genes_gtf(genome_lengths=None, work_dir=None):
         path = GenomeBuild.immune_gtf(build)
         if path is not None and genome_lengths is not None:
             # LRAA checked this at startup; a direct caller gets the same guard
-            GenomeBuild.check_genome(genome_lengths, build)
+            GenomeBuild.check_genome(genome_lengths, build, log=False)
         if path is None:
             logger.warning(
                 "count_only_immune_genes: the run has no annotation and genome_build %s "

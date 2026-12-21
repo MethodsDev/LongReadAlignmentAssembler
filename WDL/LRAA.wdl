@@ -40,12 +40,10 @@ workflow LRAA_wf {
          
         String main_chromosomes = "" # ex. "chr1 chr2 chr3 chr4 chr5 chr6 chr7 chr8 chr9 chr10 chr11 chr12 chr13 chr14 chr15 chr16 chr17 chr18 chr19 chr20 chr21 chr22 chrX chrY chrM"
 
-        # Contigs the whole-genome partition extracts concurrently. 1 is the
-        # historical serial pass and stays the default because the same subworkflow
-        # serves the per-cluster partitions, where a wide cpu reservation cannot be
-        # placed; see the call site below for the measurement and the tradeoff. Set 4
-        # for a whole-genome single-cell run, where this step is dead time at the head
-        # of the pipeline on an otherwise idle box.
+        # Contigs the whole-genome partition extracts concurrently. 1 (the serial pass)
+        # is the default, as it reserves the fewest cores; see the call site below for
+        # the measurement. Set 4 for a large library, where this step is dead time at
+        # the head of the pipeline on an otherwise idle box.
         Int partition_workers = 1
 
         # HOW the work is divided across tasks. Chunking itself is unconditional in
@@ -165,10 +163,8 @@ workflow LRAA_wf {
         # delocalizing it would cost them storage for nothing.
         Boolean retain_normalized_splice_graph_bam = true
         # The splice-pattern-collapsed gtf and the TSS/PolyA site beds. On by default,
-        # so an ordinary bulk run publishes them. Single-cell sets this false for the
-        # PER-CLUSTER discovery runs: those gtfs are inputs to a cross-cluster merge,
-        # so collapsing them would spend a task per cluster on a result nobody reads,
-        # and the answer that matters is the one taken from the merged catalog.
+        # so an ordinary run publishes them; set false when the gtf only feeds a later
+        # merge, whose catalog is the one to collapse.
         Boolean emit_splice_pattern_collapse = true
         Boolean rescue_unassigned_reads_via_transcriptome_alignment = true
         Int min_mapping_quality = 0
@@ -636,17 +632,13 @@ workflow LRAA_wf {
                 # 2:02 at 1 worker, 1:13 at 2, 0:56 at 4, 0:57 at 6 -- so 2.19x and
                 # the knee is 4. Peak RSS was flat across all of them.
                 #
-                # Left at 1 anyway, deliberately. cpu is derived from this
+                # Left at 1 by default: cpu is derived from this
                 # (workers * (samtools_extra_threads + 1) + 2), so 4 reserves 22
-                # cores, and this same subworkflow runs once per cluster -- 14 to 32
-                # times in a single-cell run, seconds of work each -- where a
-                # 22-core reservation cannot be placed until the box drains. That is
-                # the exact regression that cut this task's cpu to 5.
+                # cores, which a busy backend may not place quickly.
                 #
-                # Raise it for the ONE whole-genome partition that precedes all shard
-                # work: on a 188 GB library that step ran 27+ minutes single-cored on
-                # an idle 28-core box. 4 is the measured knee; going past it buys
-                # nothing.
+                # Raise it for a large library: on a 188 GB library this step ran 27+
+                # minutes single-cored on an idle 28-core box. 4 is the measured knee;
+                # going past it buys nothing.
                 partition_workers = partition_workers,
             }
      
@@ -1405,10 +1397,9 @@ task merge_GTFs {
         preemptible: preemptible_tries
         docker: docker
         cpu: 1
-        # Fixed reservation, not scaled off inputs. A per-cluster shard was measured at
-        # 1.55 GiB peak against the former 2 GiB (77%) in a v0.34.0 PBMC cluster-guided
-        # run -- the only task in that run to approach its ceiling, and the reservation
-        # does not grow with GTF size. Sized to 16 GiB so larger clusters cannot OOM this
+        # Fixed reservation, not scaled off inputs. A shard was measured at 1.55 GiB
+        # peak against the former 2 GiB (77%) in a v0.34.0 PBMC run, and the reservation
+        # does not grow with GTF size. Sized to 16 GiB so larger inputs cannot OOM this
         # (a hard, unrecoverable crash on Terra); the task is a single awk/header merge,
         # so the headroom costs one cheap VM.
         memory: "16 GiB"
@@ -1574,8 +1565,8 @@ task alignment_mismapping_filter {
 
         # Oversimplify contigs (e.g. chrM) are reference models carried forward whatever
         # the reads did; a coverage-driven filter must leave them untouched, or a
-        # sparsely covered cluster-guided input loses different models than a dense one
-        # and merge_LRAA_GTFs refuses the disagreeing per-input record sets.
+        # sparsely covered input loses different models than a dense one and
+        # merge_LRAA_GTFs refuses the disagreeing per-input record sets.
         cat > lraa_config_update.json <<'LRAA_CONFIG_UPDATE_EOF'
 ~{default="" config_update_json}
 LRAA_CONFIG_UPDATE_EOF
@@ -2338,8 +2329,7 @@ task count_bam {
         # from it. Name kept for callers that already bind it.
         #
         # Was 16, which is a whole-swarm reservation on a 16-core single-worker
-        # swarm: nothing else can be placed while it runs, and this task runs once
-        # per per-cluster LRAA_wf -- 14 to 32 times in a single-cell run -- to do one
+        # swarm: nothing else can be placed while it runs, to do one
         # `samtools view -c`. See the derivation below for why 5 rather than 4.
         Int samtools_threads = 5
         String docker

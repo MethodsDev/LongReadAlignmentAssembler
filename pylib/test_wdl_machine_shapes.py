@@ -27,7 +27,6 @@ WDL_FILES = [
     "WDL/subwdls/LRAA_chunk_scatter.wdl",
     "WDL/subwdls/LRAA_singlecell_tasks.wdl",
     "WDL/subwdls/LRAA_runner.wdl",
-    "WDL/subwdls/Normalize_bam.wdl",
     "WDL/subwdls/Partition_data_by_chromosome.wdl",
     "WDL/subwdls/partition_bam_by_cell_cluster.wdl",
 ]

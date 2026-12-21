@@ -79,8 +79,3 @@ def test_the_collapse_scan_is_threaded():
     src = (REPO / "util" / "normalize_bam_by_strand.py").read_text()
     assert "--threads {max(samtools_threads, 1)}" in src
 
-
-def test_the_normalize_wdl_passes_the_level_and_it_is_an_intermediate_only_knob():
-    wdl = (REPO / "WDL" / "subwdls" / "Normalize_bam.wdl").read_text()
-    assert "Int intermediate_compression_level = 1" in wdl
-    assert "--intermediate_compression_level ~{intermediate_compression_level}" in wdl
