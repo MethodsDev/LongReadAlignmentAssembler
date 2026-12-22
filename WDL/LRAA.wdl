@@ -1081,9 +1081,9 @@ workflow LRAA_wf {
                     memoryGB = memoryGBFilterCells,
                     fdr_threshold = fdr_threshold,
                     lower_threshold = lower_threshold,
-                    seed = filter_seed,
                     emptydrops_alpha = emptydrops_alpha,
-                    emptydrops_retain = emptydrops_retain
+                    emptydrops_retain = emptydrops_retain,
+                    seed = filter_seed
             }
         }
 

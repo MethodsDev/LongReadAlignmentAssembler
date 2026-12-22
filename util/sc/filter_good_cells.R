@@ -138,29 +138,23 @@ message("Total UMI count: ", sum(sparse_matrix))
 # fixes the whole sequence, not merely its first draw.
 set.seed(seed)
 
-# alpha and retain are passed explicitly (alpha=NULL and retain=NULL by name), so
-# what was asked for is what ran, whatever the installed DropletUtils defaults are.
-run_empty_drops <- function(lower = NULL) {
-  ed_args <- list(sparse_matrix, alpha = alpha_value, retain = retain_value)
-  if (!is.null(lower)) ed_args$lower <- lower
-  do.call(emptyDrops, ed_args)
-}
-
 message("Running emptyDrops (DropletUtils ", as.character(packageVersion("DropletUtils")),
         ") with FDR threshold: ", fdr_threshold, ", seed: ", seed,
         ", alpha: ", if (is.null(alpha_value)) "estimate" else alpha_value,
         ", retain: ", if (is.null(retain_value)) "knee" else retain_value)
+# alpha and retain are passed explicitly (alpha=NULL and retain=NULL by name), so
+# what was asked for is what ran, whatever the installed DropletUtils defaults are.
 droplet_measure <- tryCatch({
   if (!is.null(lower_threshold)) {
     message("Using lower threshold: ", lower_threshold)
-    run_empty_drops(lower_threshold)
+    emptyDrops(sparse_matrix, lower = lower_threshold, alpha = alpha_value, retain = retain_value)
   } else {
-    run_empty_drops()
+    emptyDrops(sparse_matrix, alpha = alpha_value, retain = retain_value)
   }
 }, error = function(e) {
   if (grepl("no counts available", e$message)) {
     message("Default emptyDrops failed; retrying with lower = 0.")
-    run_empty_drops(0)
+    emptyDrops(sparse_matrix, lower = 0, alpha = alpha_value, retain = retain_value)
   } else {
     stop(e)
   }
