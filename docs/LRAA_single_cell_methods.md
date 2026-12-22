@@ -48,7 +48,15 @@ an optional filtering step applies the DropletUtils `emptyDrops` statistical fra
 al., 2019). The gene-level sparse matrix is analyzed to model the ambient RNA profile from
 low-count barcodes and compute false discovery rates (FDR) for each barcode under the null
 hypothesis that observed counts arise solely from ambient contamination. Barcodes with FDR ≤
-0.01 (default) are retained as high-confidence cells.
+0.01 (default) are retained as high-confidence cells. The call is made explicit so that it does
+not depend on the installed DropletUtils defaults: the ambient overdispersion `alpha` is always
+passed (default `Inf`, a plain multinomial; `estimate` fits it from the ambient barcodes), and
+`retain`, the UMI total above which a barcode is a cell without testing, is the barcodeRanks knee
+unless given. The Monte Carlo seed is fixed (default 1). The filtering summary records the
+DropletUtils version, alpha as requested and as used, retain and lower as used, the number of
+barcodes tested and the number whose p-value was limited by the iteration count; the full
+per-barcode emptyDrops table (barcode, Total, LogProb, PValue, FDR, Limited) is written too. The
+sc image pins DropletUtils 1.32.1 (Bioconductor 3.23).
 
 Cell Clustering: Cells are clustered using a Seurat-based workflow implemented in R that
 applies standard single-cell normalization, dimensionality reduction, and graph-based

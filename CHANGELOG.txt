@@ -16,6 +16,14 @@ cluster-guided single-cell outputs are gone.
   and carry PolyA_IP_spared "PAS_dominant" in the GTF; the internal-priming filters keep any model
   with that attribute, and it survives GTF re-import and merge_LRAA_GTFs.py.
 
+- emptyDrops cell filter: alpha and retain are passed explicitly (filter_good_cells.R --alpha,
+  default Inf, or "estimate" for alpha=NULL; --retain, default the barcodeRanks knee; workflow
+  inputs emptydrops_alpha and emptydrops_retain). filtering_summary.tsv records the DropletUtils
+  version, alpha requested and used (fitted when estimated), retain and lower used, the barcodes
+  tested and those with a limited p-value. The full emptyDrops table is a new output
+  (sc_emptydrops_table). The sc-base image pins Bioconductor 3.23 / DropletUtils 1.32.1 and its
+  build fails on any other DropletUtils.
+
 - Genome build presets: config genome_build (workflow input of the same name; default
   human-GRCh38) selects the bundled resources of one assembly in resources/genome_builds/: the
   rDNA repeat unit for the rDNA read mask, the immune gene set used in runs with no annotation,

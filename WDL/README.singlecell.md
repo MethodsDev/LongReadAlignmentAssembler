@@ -51,6 +51,11 @@ than the python engine; `python` and `c` select the pandas readers) and `sparseM
 
 Cell filter (emptyDrops; runs when clustering with Seurat):
 - `enable_filter_good_cells` (true), `fdr_threshold` (0.01), `lower_threshold` (unset), `filter_seed` (1)
+- `emptydrops_alpha` ("Inf"; a number, or "estimate" to fit it), `emptydrops_retain` (unset: the
+  barcodeRanks knee)
+- outputs `sc_filtering_summary` (cell counts plus the emptyDrops call: DropletUtils version,
+  alpha requested/used, retain and lower used, barcodes tested and limited, seed, FDR) and
+  `sc_emptydrops_table` (every barcode: Total, LogProb, PValue, FDR, Limited; gzipped TSV)
 
 Seurat clustering parameters (defaults mirror the included R pipeline):
 - `min_cells` (10), `min_features` (1000), `percent_mt_max` (20.0), `mt_pattern`
