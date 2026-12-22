@@ -19,6 +19,19 @@ parser$add_argument("--seed", type="integer", default=1,
                     help=paste("Random seed for the emptyDrops Monte Carlo p-value",
                                "simulation (default: 1). Leaving this unset is what made",
                                "two runs of one library disagree on ~8 cells in 15k."))
+parser$add_argument("--alpha", default="Inf",
+                    help=paste("emptyDrops alpha, the Dirichlet-multinomial overdispersion of",
+                               "the ambient profile (default: Inf, a plain multinomial, the",
+                               "DropletUtils default since 1.28). 'estimate' or 'NULL' fits it",
+                               "from the ambient barcodes (alpha=NULL). Always passed",
+                               "explicitly, so a DropletUtils default change cannot move it."))
+parser$add_argument("--retain", type="double", default=NULL,
+                    help=paste("emptyDrops retain: barcodes with at least this many UMIs are",
+                               "cells regardless of the test (default: unset, the",
+                               "barcodeRanks knee DropletUtils computes)"))
+parser$add_argument("--emptydrops_table", default=NULL,
+                    help=paste("Optional: write the full emptyDrops table (barcode, Total,",
+                               "LogProb, PValue, FDR, Limited) here as a gzipped TSV"))
 parser$add_argument("--isoform_matrix_dir", default=NULL, 
                     help="Optional: Input directory for isoform sparse matrix to filter with same cells")
 parser$add_argument("--isoform_output_dir", default=NULL, 
@@ -41,6 +54,16 @@ output_dir <- args$output_dir
 fdr_threshold <- args$fdr_threshold
 lower_threshold <- args$lower
 seed <- args$seed
+alpha_arg <- trimws(as.character(args$alpha))
+alpha_value <- if (tolower(alpha_arg) %in% c("estimate", "null", "")) {
+  NULL
+} else {
+  a <- suppressWarnings(as.numeric(alpha_arg))
+  if (is.na(a) || a <= 0) stop("--alpha must be a positive number, Inf, or 'estimate': ", alpha_arg)
+  a
+}
+retain_value <- args$retain
+emptydrops_table <- args$emptydrops_table
 isoform_matrix_dir <- args$isoform_matrix_dir
 isoform_output_dir <- args$isoform_output_dir
 splice_pattern_matrix_dir <- args$splice_pattern_matrix_dir
@@ -115,22 +138,48 @@ message("Total UMI count: ", sum(sparse_matrix))
 # fixes the whole sequence, not merely its first draw.
 set.seed(seed)
 
-message("Running emptyDrops with FDR threshold: ", fdr_threshold, ", seed: ", seed)
+# alpha and retain are passed explicitly (alpha=NULL and retain=NULL by name), so
+# what was asked for is what ran, whatever the installed DropletUtils defaults are.
+run_empty_drops <- function(lower = NULL) {
+  ed_args <- list(sparse_matrix, alpha = alpha_value, retain = retain_value)
+  if (!is.null(lower)) ed_args$lower <- lower
+  do.call(emptyDrops, ed_args)
+}
+
+message("Running emptyDrops (DropletUtils ", as.character(packageVersion("DropletUtils")),
+        ") with FDR threshold: ", fdr_threshold, ", seed: ", seed,
+        ", alpha: ", if (is.null(alpha_value)) "estimate" else alpha_value,
+        ", retain: ", if (is.null(retain_value)) "knee" else retain_value)
 droplet_measure <- tryCatch({
   if (!is.null(lower_threshold)) {
     message("Using lower threshold: ", lower_threshold)
-    emptyDrops(sparse_matrix, lower = lower_threshold)
+    run_empty_drops(lower_threshold)
   } else {
-    emptyDrops(sparse_matrix)
+    run_empty_drops()
   }
 }, error = function(e) {
   if (grepl("no counts available", e$message)) {
     message("Default emptyDrops failed; retrying with lower = 0.")
-    emptyDrops(sparse_matrix, lower = 0)
+    run_empty_drops(0)
   } else {
     stop(e)
   }
 })
+ed_meta <- S4Vectors::metadata(droplet_measure)
+fitted_alpha <- if (is.null(ed_meta$alpha)) NA else ed_meta$alpha
+
+if (!is.null(emptydrops_table)) {
+  ed_tab <- data.frame(barcode = rownames(droplet_measure),
+                       Total = droplet_measure$Total,
+                       LogProb = droplet_measure$LogProb,
+                       PValue = droplet_measure$PValue,
+                       FDR = droplet_measure$FDR,
+                       Limited = droplet_measure$Limited)
+  con <- gzfile(emptydrops_table, "wt")
+  write.table(ed_tab, con, sep = "\t", row.names = FALSE, quote = FALSE, na = "NA")
+  close(con)
+  message("emptyDrops table written to: ", emptydrops_table)
+}
 
 # Identify good cells based on FDR threshold
 good_cells_idx <- which(droplet_measure$FDR <= fdr_threshold)
@@ -167,16 +216,29 @@ system(paste0("gzip -f ", file.path(output_dir, "barcodes.tsv")))
 # Write summary statistics.  The seed is recorded because it is what makes this
 # cell set reproducible; a summary that reports the cell count without the seed
 # that produced it cannot be checked against a re-run.
+# The emptyDrops call is recorded too: the DropletUtils version, alpha as asked for and
+# as used (fitted when estimated), retain as used (the knee when unset) and lower, so a
+# cell set can be reproduced and a version's default change seen.
 summary_stats <- data.frame(
   Metric = c("Input Barcodes", "Input UMI Count", 
              "Filtered Barcodes", "Filtered UMI Count",
              "Fraction Barcodes Retained", "Fraction UMI Retained",
-             "FDR Threshold", "Random Seed"),
+             "FDR Threshold", "Random Seed",
+             "DropletUtils Version", "Alpha Requested", "Alpha Used",
+             "Retain Requested", "Retain Used", "Lower Used",
+             "Barcodes Tested", "Barcodes Limited"),
   Value = c(ncol(sparse_matrix), sum(sparse_matrix),
             ncol(filtered_matrix), sum(filtered_matrix),
             round(ncol(filtered_matrix) / ncol(sparse_matrix), 4),
             round(sum(filtered_matrix) / sum(sparse_matrix), 4),
-            fdr_threshold, seed)
+            fdr_threshold, seed,
+            as.character(packageVersion("DropletUtils")),
+            if (is.null(alpha_value)) "estimate" else as.character(alpha_value),
+            as.character(fitted_alpha),
+            if (is.null(retain_value)) "knee" else as.character(retain_value),
+            as.character(ed_meta$retain), as.character(ed_meta$lower),
+            sum(!is.na(droplet_measure$FDR)),
+            sum(droplet_measure$Limited %in% TRUE))
 )
 
 summary_file <- file.path(output_dir, "filtering_summary.tsv")
