@@ -25,6 +25,21 @@ data = Read10X(data.dir=sparseM_dir,
                unique.features = TRUE,
                strip.suffix = FALSE)
 
+# Seurat (CreateSeuratObject) replaces '_' with '-' in feature names, and LRAA ids carry '_' (the
+# chunk prefix of pooled-run ids, chr10_00_minus@t:...), so outputs map Seurat's names back to the
+# input ids; otherwise they no longer match the GTF or the splice-hash table.
+seurat_name_to_input_id <- setNames(rownames(data), gsub("_", "-", rownames(data)))
+if (anyDuplicated(names(seurat_name_to_input_id))) {
+  stop("feature ids that differ only by '_' versus '-' cannot be told apart after Seurat renames them")
+}
+restore_input_ids <- function(seurat_names) {
+  ids <- unname(seurat_name_to_input_id[seurat_names])
+  if (anyNA(ids)) {
+    stop("could not map Seurat feature names back to input ids: ", paste(head(seurat_names[is.na(ids)]), collapse = ", "))
+  }
+  ids
+}
+
 
 message("-creating pseudobulk matrix")
 
@@ -87,7 +102,7 @@ pseudobulk_matrix <- t(sapply(levels(clusters), function(clust) {
 pseudobulk_matrix <- t(pseudobulk_matrix)
 
 # Optional: add gene names as rownames
-rownames(pseudobulk_matrix) <- rownames(counts)
+rownames(pseudobulk_matrix) <- restore_input_ids(rownames(counts))
 colnames(pseudobulk_matrix) <- paste0("Cluster_", levels(clusters))
 
 message("writing ", output_matrix_filename)

@@ -78,6 +78,21 @@ data <- Read10X(
   strip.suffix = FALSE
 )
 
+# Seurat (CreateSeuratObject) replaces '_' with '-' in feature names, and LRAA ids carry '_' (the
+# chunk prefix of pooled-run ids, chr10_00_minus@t:...), so outputs map Seurat's names back to the
+# input ids; otherwise they no longer match the GTF or the splice-hash table.
+seurat_name_to_input_id <- setNames(rownames(data), gsub("_", "-", rownames(data)))
+if (anyDuplicated(names(seurat_name_to_input_id))) {
+  stop("feature ids that differ only by '_' versus '-' cannot be told apart after Seurat renames them")
+}
+restore_input_ids <- function(seurat_names) {
+  ids <- unname(seurat_name_to_input_id[seurat_names])
+  if (anyNA(ids)) {
+    stop("could not map Seurat feature names back to input ids: ", paste(head(seurat_names[is.na(ids)]), collapse = ", "))
+  }
+  ids
+}
+
 message("- Matrix dimensions: ", nrow(data), " genes x ", ncol(data), " cells")
 
 # -----------------------------------------------
@@ -188,7 +203,7 @@ perform_pairwise_de <- function(seurat_obj, group_by,
       # Add cluster information
       de_genes$cluster1 <- cluster1
       de_genes$cluster2 <- cluster2
-      de_genes$gene <- rownames(de_genes)
+      de_genes$gene <- restore_input_ids(rownames(de_genes))
       
       # Store results
       comparison_name <- paste0(cluster1, "_vs_", cluster2)
@@ -223,8 +238,11 @@ one_vs_all_markers <- FindAllMarkers(
   only.pos = only_pos
 )
 
-# Add gene column
-one_vs_all_markers$gene <- rownames(one_vs_all_markers)
+# Add gene column (FindAllMarkers makes its rownames unique across clusters, gene.1 ...; its own gene
+# column holds the feature name)
+one_vs_all_markers$gene <- restore_input_ids(
+  if ("gene" %in% colnames(one_vs_all_markers)) one_vs_all_markers$gene else rownames(one_vs_all_markers)
+)
 
 # -----------------------------------------------
 # 6. Save results
