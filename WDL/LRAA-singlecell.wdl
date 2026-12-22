@@ -141,6 +141,8 @@ workflow LRAA_singlecell_wf {
     Float fdr_threshold = 0.01
     Int? lower_threshold
     Int filter_seed = 1
+    String emptydrops_alpha = "Inf"
+    Float? emptydrops_retain
 
     File? ref_annot_gtf_source_gene_symbols
 
@@ -245,6 +247,8 @@ workflow LRAA_singlecell_wf {
         fdr_threshold = fdr_threshold,
         lower_threshold = lower_threshold,
         filter_seed = filter_seed,
+        emptydrops_alpha = emptydrops_alpha,
+        emptydrops_retain = emptydrops_retain,
         ref_annot_gtf_source_gene_symbols = ref_annot_gtf_source_gene_symbols
     }
   }
@@ -286,6 +290,7 @@ workflow LRAA_singlecell_wf {
     File? filtered_gene_full_sparse_tar_gz = LRAA_sc.sc_filtered_gene_full_sparse_tar_gz
     File? good_cell_barcodes = LRAA_sc.sc_good_cell_barcodes
     File? filtering_summary = LRAA_sc.sc_filtering_summary
+    File? emptydrops_table = LRAA_sc.sc_emptydrops_table
 
     File? seurat_umap_pdf = LRAA_sc.seurat_umap_pdf
     File? seurat_umap_with_clusters_tsv = LRAA_sc.seurat_umap_with_clusters_tsv

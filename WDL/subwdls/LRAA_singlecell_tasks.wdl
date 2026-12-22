@@ -20,6 +20,10 @@ task run_filter_good_cells {
     Float fdr_threshold
     Int seed
     Int? lower_threshold
+    # emptyDrops alpha, passed explicitly: a number, "Inf" (default), or "estimate"
+    String emptydrops_alpha = "Inf"
+    # emptyDrops retain; unset: the DropletUtils barcodeRanks knee
+    Float? emptydrops_retain
   }
 
   Int disksize = 50 + ceil(2 * (size(gene_sparse_tar_gz, "GB") + size(isoform_sparse_tar_gz, "GB") + size(splice_pattern_sparse_tar_gz, "GB") + size(gene_full_sparse_tar_gz, "GB")))
@@ -104,6 +108,9 @@ task run_filter_good_cells {
       --fdr_threshold ~{fdr_threshold} \
       --seed ~{seed} \
       ~{if defined(lower_threshold) then "--lower " + lower_threshold else ""} \
+      --alpha "~{emptydrops_alpha}" \
+      ~{if defined(emptydrops_retain) then "--retain " + emptydrops_retain else ""} \
+      --emptydrops_table ~{output_prefix}.emptyDrops.tsv.gz \
       ${ISOFORM_ARGS} \
       ${SPLICE_PATTERN_ARGS} \
       ${GENE_ARGS} \
@@ -149,6 +156,7 @@ task run_filter_good_cells {
     File? filtered_gene_full_sparse_tar_gz = "~{output_prefix}.gene_full-sparseM.tar.gz"
     File good_cell_barcodes = "~{output_prefix}.good_cell_barcodes.txt"
     File filtering_summary = "~{output_prefix}.filtering_summary.tsv"
+    File emptydrops_table = "~{output_prefix}.emptyDrops.tsv.gz"
   }
 
   runtime {

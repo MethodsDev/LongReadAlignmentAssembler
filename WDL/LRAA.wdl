@@ -401,6 +401,10 @@ workflow LRAA_wf {
         Float fdr_threshold = 0.01
         Int? lower_threshold
         Int filter_seed = 1
+        # emptyDrops alpha (a number, "Inf", or "estimate") and retain (unset: the
+        # barcodeRanks knee); both recorded in sc_filtering_summary
+        String emptydrops_alpha = "Inf"
+        Float? emptydrops_retain
 
         # Seurat clustering
         Int min_cells = 10
@@ -1077,7 +1081,9 @@ workflow LRAA_wf {
                     memoryGB = memoryGBFilterCells,
                     fdr_threshold = fdr_threshold,
                     lower_threshold = lower_threshold,
-                    seed = filter_seed
+                    seed = filter_seed,
+                    emptydrops_alpha = emptydrops_alpha,
+                    emptydrops_retain = emptydrops_retain
             }
         }
 
@@ -1285,6 +1291,8 @@ workflow LRAA_wf {
     File? sc_filtered_gene_full_sparse_tar_gz = sc_filter_good_cells.filtered_gene_full_sparse_tar_gz
     File? sc_good_cell_barcodes = sc_filter_good_cells.good_cell_barcodes
     File? sc_filtering_summary = sc_filter_good_cells.filtering_summary
+    # every barcode's emptyDrops result: barcode, Total, LogProb, PValue, FDR, Limited
+    File? sc_emptydrops_table = sc_filter_good_cells.emptydrops_table
     # Seurat clustering and UMAP
     File? seurat_umap_pdf = sc_seurat.umap_pdf
     File? seurat_umap_with_clusters_tsv = sc_seurat.umap_with_clusters_tsv
