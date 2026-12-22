@@ -209,6 +209,12 @@ def bundled_genes_gtf(genome_lengths=None, work_dir=None):
     return renamed
 
 
+def is_auto():
+    """True when count_only_immune_genes is "auto" (the default), not forced by the user."""
+    value = LRAA_Globals.config.get("count_only_immune_genes", "auto")
+    return isinstance(value, str) and value.strip().lower() == "auto"
+
+
 def enabled():
     """Config count_only_immune_genes, with "auto" (the default) resolved: on when the
     genome build bundles immune genes (human, mouse), off for arabidopsis-TAIR10 and
@@ -579,7 +585,9 @@ def prepare(gtf, reference_gtf, quant_only, work_dir, genome_lengths=None):
                     gtf_set.add(gid, f[0], f[6], int(f[3]), int(f[4]), kind, name,
                                 exon=f[2] == "exon")
     if not len(ref_set) and not len(gtf_set):
-        logger.warning(
+        # expected on any slice without immune genes when on by default; a warning only
+        # when the user turned it on
+        (logger.info if is_auto() else logger.warning)(
             "count_only_immune_genes is on but no immune gene was recognized in %s "
             "(organism '%s'); nothing is masked",
             source, organism(),

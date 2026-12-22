@@ -222,3 +222,29 @@ def test_standalone_chunk_pipeline_accepts_the_default(tmp_path):
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"count_only_immune_genes": "auto"}))
     ChunkedRun.refuse_standalone_counted_genes(ChunkedRun.default_args(worker_config_json=str(cfg)))
+
+
+def _no_immune_gtf(tmp_path):
+    g = tmp_path / "plain.gtf"
+    g.write_text(
+        'chr1\tx\tgene\t100\t900\t.\t+\t.\tgene_id "G1"; gene_name "ACTB"; gene_type "protein_coding";\n'
+        'chr1\tx\ttranscript\t100\t900\t.\t+\t.\tgene_id "G1"; transcript_id "T1"; gene_name "ACTB";\n'
+        'chr1\tx\texon\t100\t900\t.\t+\t.\tgene_id "G1"; transcript_id "T1"; gene_name "ACTB";\n'
+    )
+    return str(g)
+
+
+@pytest.mark.parametrize("value, level", [("auto", "INFO"), (True, "WARNING")])
+def test_no_immune_gene_found_is_info_by_default_and_a_warning_when_forced(
+    tmp_path, caplog, value, level
+):
+    import logging
+    import CountedGenes
+
+    LRAA_Globals.config["genome_build"] = "human-GRCh38"
+    LRAA_Globals.config["count_only_immune_genes"] = value
+    caplog.set_level(logging.INFO)
+    gtf = _no_immune_gtf(tmp_path)
+    assert CountedGenes.prepare(gtf, None, False, str(tmp_path / "w")) is None
+    recs = [r for r in caplog.records if "no immune gene was recognized" in r.getMessage()]
+    assert [r.levelname for r in recs] == [level]
