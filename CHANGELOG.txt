@@ -39,7 +39,9 @@ cluster-guided single-cell outputs are gone.
   recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
   without the percent-identity floor, the intron limit or EM, then folded into the outputs. IG
   and TR genes, pseudogene segments included, are masked by their exons, so the other genes
-  inside the IG/TR loci are assembled as usual; MHC genes are masked by gene span. Genes are
+  inside the IG/TR loci are assembled as usual; MHC genes are masked by gene span. A read is masked when it has at
+  least counted_genes_min_overlap_bp aligned bases in masked regions or covers a masked region
+  from start to end, so reads on short J and D exons are caught. Genes are
   recognized by annotation type, or by name in an annotation without one. Config keys
   count_only_mask_method (exon or gene_span per gene set), count_only_ig_tr_gene_type_regex,
   count_only_ig_tr_loci, count_only_ig_tr_constant_name_regex, count_only_mhc_gene_names,

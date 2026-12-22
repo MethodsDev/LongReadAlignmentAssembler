@@ -42,9 +42,11 @@ Most reads of some of these genes were therefore lost.
 
    HLA-DMA, -DMB, -DOA and -DOB are conserved and stay in the normal analysis. Other genes can be
    added by name or id with the config key `count_only_gene_names`.
-2. **Mask.** A read with at least 50 aligned bases (`counted_genes_min_overlap_bp`) in a masked
-   region, on the region's strand, is left out of isoform identification and quantification, as
-   rDNA reads are. The region depends on the gene set (`count_only_mask_method`):
+2. **Mask.** A read with at least 50 aligned bases (`counted_genes_min_overlap_bp`) in masked
+   regions, or whose alignment covers a masked region from start to end (deletions allowed, no
+   intron inside it) whatever the region's length, on the region's strand, is left out of isoform
+   identification and quantification, as rDNA reads are. The second rule catches reads on J and D
+   segments, whose exons are often shorter than 50 bases. The region depends on the gene set (`count_only_mask_method`):
    - **IG and TR: the exons** (`exon`, the default) of every transcript of the IG/TR genes and
      pseudogene segments. The other genes inside the IG/TR loci (in GENCODE v47 PRAME, ZNF280A/B,
      PRSS1/2, VPREB1, GGTLC2, IGLL5, TARP and lncRNAs) are neither masked nor counted: they are
@@ -60,7 +62,8 @@ Most reads of some of these genes were therefore lost.
 3. **Count.** Each masked read is given to one gene and one annotated transcript by exon overlap,
    with no identity floor, no intron limit and no EM. An IG or TR read goes to its constant gene when
    it covers one, otherwise to the gene it overlaps most (a V, D or J segment or a pseudogene). A masked read
-   that overlaps no annotated exon enough (an intronic MHC read) is not counted on a transcript. Transcripts within 10 bases of the
+   that overlaps no annotated exon enough (by the mask's rule: 50 exonic bases, or a masked exon
+   covered start to end; an intronic MHC read fails it) is not counted on a transcript. Transcripts within 10 bases of the
    best overlap are told apart by their introns.
 4. **Fold in.** The counts are added to `quant.expr` (TPM is rescaled over all rows),
    `quant.tracking`, the GTF, and the gene-body counts when they are on.

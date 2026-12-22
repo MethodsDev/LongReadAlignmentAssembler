@@ -238,3 +238,74 @@ def test_tagged_models_of_an_lraa_gtf_keep_their_kinds(tmp_path):
     spans = _spans(gs)
     assert spans[("chr7", "+")] == [(1000, 1100), (1300, 1500), (10000, 11000)]
     assert spans[("chr6", "+")] == [(1000, 3000)]
+
+
+# ---- overlap rule: >= counted_genes_min_overlap_bp aligned bases, OR the exon covered
+# start to end (short J/D exons) ----
+
+def _rule_read(blocks, deletion_at=None):
+    import pysam
+
+    header = pysam.AlignmentHeader.from_dict({"SQ": [{"SN": "chr1", "LN": 100000}]})
+    a = pysam.AlignedSegment(header)
+    a.query_name = "r"
+    a.flag = 0
+    a.reference_id = 0
+    a.reference_start = blocks[0][0] - 1
+    a.mapping_quality = 60
+    cigar = []
+    for i, (l, r) in enumerate(blocks):
+        if i:
+            cigar.append((3, l - blocks[i - 1][1] - 1))
+        n = r - l + 1
+        if deletion_at is not None and i == 0:
+            d = deletion_at - l
+            cigar += [(0, d), (2, 2), (0, n - d - 2)]
+        else:
+            cigar.append((0, n))
+    a.cigartuples = cigar
+    n = sum(op_len for op, op_len in cigar if op == 0)
+    a.query_sequence = "C" * n
+    a.query_qualities = pysam.qualitystring_to_array("I" * n)
+    return a
+
+
+# a 47-bp J exon at 1-based 5001-5047 (0-based half-open 5000-5047) and a 300-bp exon
+J_EXON = {("chr1", "+"): ([5000, 8000], [5047, 8300])}
+
+
+def test_a_short_exon_covered_start_to_end_is_masked():
+    # 47 bp, under the 50 bp floor, but the read covers it end to end
+    read = _rule_read([(4950, 5100)])
+    assert CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+    # spliced: the exon sits inside one aligned segment
+    read = _rule_read([(4990, 5060), (6000, 6100)])
+    assert CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+    # a small deletion inside the exon does not break the coverage
+    read = _rule_read([(4950, 5100)], deletion_at=5020)
+    assert CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+
+
+def test_a_partial_overlap_of_a_short_exon_is_not_masked():
+    # 30 bp into the 47-bp exon: neither rule
+    read = _rule_read([(4900, 5030)])
+    assert not CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+    # an intron across the exon's middle: aligned on both edges but not start to end
+    read = _rule_read([(4990, 5020), (5040, 5200)])
+    assert not CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+    # other strand
+    read = _rule_read([(4950, 5100)])
+    assert not CountedGenes.read_is_masked(read, "-", J_EXON, min_overlap_bp=50)
+
+
+def test_fifty_aligned_bases_in_a_long_exon_are_masked():
+    read = _rule_read([(8251, 8400)])  # 50 bp of the 300-bp exon
+    assert CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+    read = _rule_read([(8252, 8400)])  # 49 bp, exon not covered
+    assert not CountedGenes.read_is_masked(read, "+", J_EXON, min_overlap_bp=50)
+
+
+def test_read_covers_a_span():
+    assert CountedGenes.read_covers_a_span(_rule_read([(4950, 5100)]), "+", J_EXON)
+    assert not CountedGenes.read_covers_a_span(_rule_read([(4900, 5030)]), "+", J_EXON)
+    assert not CountedGenes.read_covers_a_span(_rule_read([(4950, 5100)]), "+", None)

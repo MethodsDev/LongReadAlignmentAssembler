@@ -244,7 +244,12 @@ def count(
                     aligned = sum(r - l + 1 for l, r in segs)
                     ov = unit.exonic_by_gene(segs)
                     exonic = min(aligned, sum(ov.values()))
-                    if exonic < min_bp or exonic < min_frac * aligned:
+                    # the mask's rule: enough exonic bases, or an exon (a short J/D
+                    # segment) covered start to end
+                    too_little = exonic < min_bp and not CountedGenes.read_covers_a_span(
+                        read, strand, mask
+                    )
+                    if too_little or exonic < min_frac * aligned:
                         stats["not_exonic"] += 1
                         if recorder is not None:
                             recorder.record_unassigned(

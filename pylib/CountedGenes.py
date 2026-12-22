@@ -14,7 +14,8 @@ With config ``count_only_immune_genes`` on, and an annotation to recognize them 
            and pseudogene segments, and the MHC gene spans, per count_only_mask_method.
            Other genes inside the IG/TR loci are neither masked nor counted.
   mask     Util_funcs.quant_discard_reason drops every read with at least
-           ``counted_genes_min_overlap_bp`` aligned bases in a span on its own strand,
+           ``counted_genes_min_overlap_bp`` aligned bases in spans on its own strand,
+           or whose alignment covers a span from start to end (short J/D exons),
            exactly where it drops rDNA reads, so no splice graph, EM or rescue sees them.
   count    CountedGenesQuant reads those regions from the full --bam, with no identity
            floor and no intron limit, and gives each read to one gene and one
@@ -446,10 +447,37 @@ def shift_mask_bed(bed_path, contig, offset, mini_contig, path_stem):
     return write_mask_bed(out, path_stem) if out else None
 
 
+def _aligned_segments(read):
+    """The read's aligned reference segments, half-open, with deletions bridged and
+    introns (N) splitting them: a span inside one segment is aligned start to end."""
+    cigar = getattr(read, "cigartuples", None)
+    if not cigar:
+        return list(read.get_blocks())
+    segments = []
+    pos = read.reference_start
+    seg_start = None
+    for op, length in cigar:
+        if op in (0, 2, 7, 8):  # M, D, =, X: advance on the reference, stay in segment
+            if seg_start is None:
+                seg_start = pos
+            pos += length
+        elif op == 3:  # N: an intron ends the segment
+            if seg_start is not None:
+                segments.append((seg_start, pos))
+                seg_start = None
+            pos += length
+    if seg_start is not None:
+        segments.append((seg_start, pos))
+    return segments
+
+
 def read_is_masked(read, strand, mask, min_overlap_bp=None):
-    """True if the read has at least min_overlap_bp aligned bases in a count-only span
-    on ``strand``, its transcribed strand. Introns do not count: a read that only spans
-    a count-only gene stays in the isoform analysis."""
+    """True if the read has at least min_overlap_bp aligned bases in count-only spans on
+    ``strand``, its transcribed strand, OR its alignment covers one such span from start
+    to end (deletions allowed, no intron), whatever the span's length. The second rule
+    catches reads on exons shorter than min_overlap_bp (IG/TR J and D segments). Introns
+    do not count: a read that only spans a count-only gene stays in the isoform
+    analysis."""
     if not mask:
         return False
     spans = mask.get((read.reference_name, strand))
@@ -469,7 +497,26 @@ def read_is_masked(read, strand, mask, min_overlap_bp=None):
             if total >= min_overlap_bp:
                 return True
             j += 1
+    return _covers_a_span(read, starts, ends, i)
+
+
+def _covers_a_span(read, starts, ends, i=0):
+    for ss, se in _aligned_segments(read):
+        j = bisect.bisect_right(ends, ss, i)
+        while j < len(starts) and starts[j] < se:
+            if ss <= starts[j] and ends[j] <= se:
+                return True
+            j += 1
     return False
+
+
+def read_covers_a_span(read, strand, mask):
+    """True if the read's alignment covers a count-only span on ``strand`` from start to
+    end (the second rule of read_is_masked)."""
+    spans = (mask or {}).get((read.reference_name, strand))
+    if spans is None:
+        return False
+    return _covers_a_span(read, spans[0], spans[1])
 
 
 def activate_mask(bed_path):

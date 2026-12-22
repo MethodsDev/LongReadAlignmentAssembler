@@ -238,7 +238,9 @@ config = {
         ],
     },
     # aligned bases a read needs in a count-only gene's span to be taken out of the
-    # isoform analysis, and exonic bases it needs to be counted on a transcript
+    # isoform analysis (a read whose alignment covers a masked span from start to end is
+    # taken out whatever the span's length), and exonic bases it needs to be counted on
+    # a transcript
     "counted_genes_min_overlap_bp": 50,
     # fraction of a masked read's aligned bases that must be exonic to count it on a
     # transcript; the rest (mostly intronic reads) go to the gene-body counts, if on
