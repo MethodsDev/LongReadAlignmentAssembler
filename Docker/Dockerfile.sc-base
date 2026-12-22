@@ -87,9 +87,21 @@ RUN echo 'options(repos = c(CRAN = "https://cloud.r-project.org"), Ncpus = 4)' >
 # workflow renders that notebook; add libmagick++-dev above to bring it back.
 #
 # The final check turns any such silent skip into a build failure.
+#
+# Bioconductor is pinned to BIOC_VERSION and DropletUtils to DROPLETUTILS_VERSION, and
+# the build fails if the installed DropletUtils differs. emptyDrops' defaults (alpha,
+# and the barcodeRanks knee that sets retain) changed in DropletUtils 1.28, and they
+# decide which barcodes are cells; filter_good_cells.R passes alpha explicitly and
+# records the version, but the pin keeps a rebuild from moving the cell calls
+# silently. Bioconductor 3.23 needs R 4.6; a newer R from the CRAN apt repository
+# makes BiocManager refuse 3.23, which also stops the build. To move to a newer
+# DropletUtils, change both ARGs and recheck the sc test cell calls.
+ARG BIOC_VERSION=3.23
+ARG DROPLETUTILS_VERSION=1.32.1
 RUN Rscript --vanilla -e 'install.packages("BiocManager", repos="https://cloud.r-project.org")' && \
     Rscript --vanilla -e 'install.packages(c("argparse", "tidyverse", "cowplot", "data.table", "Matrix", "gridExtra", "pheatmap", "patchwork", "ggdendro", "ggrepel", "knitr", "future", "remotes"), repos="https://cloud.r-project.org")' && \
-    Rscript --vanilla -e 'options(repos = c(CRAN = "https://cloud.r-project.org")); BiocManager::install(c("DropletUtils", "edgeR", "limma", "DEXSeq", "stageR"), ask = FALSE, update = FALSE)' && \
+    Rscript --vanilla -e 'options(repos = c(CRAN = "https://cloud.r-project.org")); BiocManager::install(version = "'"${BIOC_VERSION}"'", ask = FALSE, update = FALSE); BiocManager::install(c("DropletUtils", "edgeR", "limma", "DEXSeq", "stageR"), version = "'"${BIOC_VERSION}"'", ask = FALSE, update = FALSE)' && \
+    Rscript --vanilla -e 'v <- as.character(packageVersion("DropletUtils")); b <- as.character(BiocManager::version()); cat("DropletUtils", v, "Bioconductor", b, "\n"); if (v != "'"${DROPLETUTILS_VERSION}"'" || b != "'"${BIOC_VERSION}"'") stop("DropletUtils ", v, " / Bioconductor ", b, " installed; pinned '"${DROPLETUTILS_VERSION}"' / '"${BIOC_VERSION}"'")' && \
     Rscript --vanilla -e 'install.packages("Seurat", repos = "https://cloud.r-project.org", dependencies = NA)' && \
     Rscript --vanilla -e 'options(repos = c(CRAN = "https://cloud.r-project.org")); remotes::install_github("immunogenomics/presto", ref = "v1.1.0", upgrade = "never", dependencies = NA)' && \
     Rscript --vanilla -e 'required <- c("argparse", "tidyverse", "cowplot", "data.table", "Matrix", "gridExtra", "pheatmap", "patchwork", "ggdendro", "ggrepel", "knitr", "future", "remotes", "DropletUtils", "edgeR", "limma", "DEXSeq", "stageR", "Seurat", "presto"); missing <- setdiff(required, rownames(installed.packages())); if (length(missing)) stop("R packages failed to install: ", paste(missing, collapse = ", ")); invisible(lapply(required, function(p) suppressPackageStartupMessages(library(p, character.only = TRUE)))); cat("Seurat", as.character(packageVersion("Seurat")), "\n")' && \
