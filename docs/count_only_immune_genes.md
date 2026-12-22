@@ -2,7 +2,9 @@
 
 On by default (config `count_only_immune_genes` = `"auto"`) whenever the `genome_build` preset has
 immune genes: `human-GRCh38` (the default), `mouse-GRCm39` and `mouse-GRCm38`, in bulk and
-single-cell runs, de novo and ref-guided. Off for `arabidopsis-TAIR10` and `none`. Switch it off,
+single-cell runs, de novo, ref-guided and quant-only. Off for `arabidopsis-TAIR10` and `none`.
+When it is on by default and the annotation has no immune gene (a slice without one, say),
+LRAA logs that at INFO; when you set it to `true`, the same message is a WARNING. Switch it off,
 or on for another build, with
 
 ```

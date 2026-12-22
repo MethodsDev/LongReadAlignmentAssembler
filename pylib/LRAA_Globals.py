@@ -171,7 +171,8 @@ config = {
     # are counted separately, by exon overlap, with no identity floor, intron limit or
     # EM; the counts are folded into the run's outputs. "auto" (default): on when the
     # genome_build preset bundles immune genes (human, mouse), off for
-    # arabidopsis-TAIR10 and none. true / false: on or off whatever the build (true
+    # arabidopsis-TAIR10 and none, in every mode (de novo, ref-guided, quant-only).
+    # true / false: on or off whatever the build (true
     # under none needs an annotation: --gtf, count_only_genes_gtf or
     # count_only_genes_fallback_gtf).
     "count_only_immune_genes": "auto",

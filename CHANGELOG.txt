@@ -34,7 +34,7 @@ cluster-guided single-cell outputs are gone.
 
 - Immune genes are counted apart from isoform analysis (config count_only_immune_genes, workflow
   input of the same name; default "auto": on when the genome_build preset has immune genes,
-  human and mouse, in bulk and single-cell runs, de novo and ref-guided; off for
+  human and mouse, in bulk and single-cell runs, de novo, ref-guided and quant-only; off for
   arabidopsis-TAIR10 and none; true / false force it). Immunoglobulin, T-cell receptor and MHC genes
   recognized in the annotation are masked like rDNA, and their reads are counted by exon overlap
   without the percent-identity floor, the intron limit or EM, then folded into the outputs. IG
