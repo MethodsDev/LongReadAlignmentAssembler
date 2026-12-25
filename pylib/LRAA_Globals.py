@@ -591,6 +591,9 @@ config = {
     "intron_cell_clusters_min_dpsi": 0.2,
     "intron_cell_clusters_min_carrier_reads": 3,
     "intron_cell_clusters_min_unexplained_frac": 0.25,
+    # 'unexplained' (above) or 'best_carrier': the best pre-filter carrier by unique
+    # reads from the enriched clusters, then full length, comes back if filtered.
+    "intron_cell_clusters_restore_rule": "unexplained",
     "isoform_cell_clusters_min_reads": 5,
     "isoform_cell_clusters_min_cells": 5,
     "isoform_cell_clusters_min_enrichment": 2.0,

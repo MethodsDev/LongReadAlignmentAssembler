@@ -173,3 +173,21 @@ def test_small_unexplained_share_restores_nothing():
     mp_frag = _MP([], _tally(B=8))
     frac = {kept.get_transcript_id(): {mp_kept: 1.0}, frag.get_transcript_id(): {mp_frag: 1.0}}
     assert _restore([kept], [kept, frag], frac, {SKIP: [mp_kept, mp_frag]}) == [kept]
+
+
+def test_best_carrier_rule_restores_the_top_unique_carrier_even_if_reads_are_explained(monkeypatch):
+    monkeypatch.setitem(LRAA_Globals.config, "intron_cell_clusters_restore_rule", "best_carrier")
+    kept = _t([[150, 200], [500, 550]])  # a kept fragment explains the shared reads
+    full = _t([[100, 200], [500, 600]], tss=True, pa=True)
+    mp_shared = _MP([], _tally(B=30))
+    mp_full = _MP([], _tally(B=7))  # unique to the full-length carrier
+    frac = {kept.get_transcript_id(): {mp_shared: 1.0}, full.get_transcript_id(): {mp_shared: 0.0, mp_full: 1.0}}
+    # the shared reads fit both models, so only the full-length carrier has unique reads
+    out = _restore([kept], [kept, full], frac, {SKIP: [mp_shared, mp_full]})
+    assert full in out and full.get_meta()["cell_type_intron_kept"] == "201-499:B"
+
+
+def test_unknown_restore_rule_is_rejected(monkeypatch):
+    monkeypatch.setitem(LRAA_Globals.config, "intron_cell_clusters_restore_rule", "bogus")
+    with pytest.raises(ValueError):
+        _restore([], [], {}, {})
