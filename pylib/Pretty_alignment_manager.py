@@ -606,7 +606,7 @@ class Pretty_alignment_manager:
 
                 if overlap_pct >= min_overlap_pct:
                     should_filter = True
-                    logger.debug("Excluding SE alignment with {:.1f}% overlap with ME exon: {}".format(overlap_pct, pretty_alignment))
+                    logger.log(LRAA_Globals.TRACE, "Excluding SE alignment with {:.1f}% overlap with ME exon: {}".format(overlap_pct, pretty_alignment))
                     break
 
             if not should_filter:

@@ -409,6 +409,7 @@ def test_the_filters_see_library_scale_abundance_and_literal_unique_reads(
            "--genome", str(gate_inputs["genome"]),
            "--output_prefix", str(out_prefix),
            "--no_chunk", "--no_parallelize_contigs", "--debug",
+           "--region", f"{CONTIG}:1-{CONTIG_LEN}",  # --debug needs --region
            "--config_update", str(cfg),
            "--no_rescue_unassigned_reads_via_transcriptome_alignment"] + flags
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(rundir))

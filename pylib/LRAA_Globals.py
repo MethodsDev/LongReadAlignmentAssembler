@@ -1,3 +1,4 @@
+import logging
 import os
 
 ## global vars / constants
@@ -89,6 +90,11 @@ PREASSEMBLED_INPUT_CONFIG = {
     "min_FSM_reads_novel_isoform": 1,
     "junction_clean_min_reads": 1,
 }
+
+# below DEBUG: per-read messages, logged under --debug only with
+# debug_log_level TRACE
+TRACE = 5
+logging.addLevelName(TRACE, "TRACE")
 
 config = {
     #########################
@@ -342,6 +348,52 @@ config = {
     "infer_TSS": True,  # include TSS feature in read path assignments
     "max_dist_between_alt_TSS_sites": 50,
     "min_alignments_define_TSS_site": 5,
+    # Read starts are grouped into sites around peaks picked greedily by count, each
+    # taking every unclaimed start within max_dist_between_alt_{TSS,polyA}_sites. Two
+    # peaks closer than twice that window then split the starts between them by pick
+    # order, not distance: AIF1 (PBMC) 31616043 was picked first and took the starts
+    # 3-10 bp from 31615991, leaving that site 545 of its ~1,100 reads. With this on,
+    # the peaks are picked the same way and each start then goes to the nearest peak
+    # within the window (ties: the earlier-picked peak). Applies to TSS and PolyA.
+    "site_grouping_nearest_peak": False,
+    # TSS and PolyA: > 0 picks each site in two steps -- the read-end position with the
+    # most read ends within +/- this many bases names a neighbourhood, and the site is
+    # the tallest base inside it -- instead of the tallest single base. 0 = off.
+    # See Splice_graph.aggregate_sites_within_window.
+    "site_position_dense_window": 0,
+    # After TSS / PolyA sites are placed, a segment break that exists only because an
+    # input transcript (a reference, or a model being re-mapped) starts or ends there no
+    # longer blocks merging unbranched exon segments when it lies within
+    # max_dist_between_alt_{TSS,polyA}_sites inward of a site. Removing every such break
+    # in the full window keeps the segment next to the site at least that long, so a read
+    # or model ending up to half the window short of the site still covers half of it
+    # (min_feature_frac_overlap) and lands directly against the site node. Breaks at
+    # introns and at other sites stay. See
+    # Splice_graph._merge_neighboring_proximal_unbranched_exon_segments.
+    "merge_segment_breaks_near_sites": False,
+    # Models this run assembled take a TSS / PolyA node that sits directly against their
+    # terminal graph node within max_dist_between_alt_{TSS,polyA}_sites / 2 of their end,
+    # as reads already do (LRAA._snap_nearby_boundary_features_to_path), and their end
+    # moves out onto it. Reference and imported models keep their coordinates and are
+    # not given the node. See LRAA.assign_transcripts_paths_in_graph.
+    "snap_models_to_adjacent_sites": False,
+    # The combined graph built after the ME and SE passes (sg_all) takes its TSS/PolyA
+    # sites as given instead of calling and filtering them again from all reads. The
+    # sites are the ME graph's, plus the SE graph's where no ME site of that kind lies
+    # within max_dist_between_alt_{TSS,polyA}_sites / 2; an SE model whose flagged end
+    # lies that close to an ME site is moved onto it. Each site's read support is
+    # recounted from all reads (read ends assigned to the nearest site within the
+    # alt-site window). Re-running the site filters on the larger read set used to
+    # reverse the ME graph's verdicts, so models lost their TSS/PolyA there.
+    "combined_graph_fixed_sites": False,
+    # An SE model (from the unspliced-read pass) that overlaps ME models on its strand is
+    # kept only if its assembly read support (read weight of the reads its pass built it
+    # from) is at least this fraction of the best-supported overlapping ME model's.
+    # Applied right after the SE pass, so a dropped model never
+    # reaches the combined graph: no sites, no segment cuts, no competition for reads in
+    # the draft quant. SE models that overlap no ME model, or overlap a single-exon input
+    # (reference) transcript, are exempt. 0 disables.
+    "min_SE_to_overlapping_ME_support_ratio": 0,
     "max_soft_clip_at_TSS": 0,
     # Length of a leading untemplated-G run to strip before judging a TSS. Reverse
     # transcriptase adds these opposite the cap during template switching, so they
@@ -458,6 +510,56 @@ config = {
     # merged catalog TSS 867 -> 713, in CAGE 47.6 -> 59.2%, neuron "downstream TSS"
     # switch sites 13 -> 0.
     "require_cap_for_new_TSS": False,
+    #
+    ## - cell-type aware TSS / PolyA site pruning (single-cell discovery)
+    # Given a barcode -> cell cluster table (site_cell_clusters_tsv: tab-delimited
+    # barcode, cluster; a header line is skipped), the support-fraction prunes
+    # (min_TSS_iso_fraction, min_PolyA_iso_fraction) keep a site that fails on the
+    # pooled reads but passes within some cell cluster. The cluster test counts the
+    # FULL library bam (--bam, not the coverage-normalized splice-graph bam) at the
+    # component's sites: per cluster, reads ending within each site's span and the
+    # distinct cells among them, under the same read rules as the splice graph
+    # (SiteClusters.count_exact). The cell barcode is the one LRAA puts in each read
+    # name (barcode^umi^name). A site passes in a cluster with at least
+    # min_alignments_define_{TSS,polyA}_site reads from at least
+    # site_cell_clusters_min_cells cells, and a Wilson lower bound (z =
+    # site_cell_clusters_min_confidence_z) of its share of the cluster's site reads in
+    # the gene of at least the same fraction. The bound and the cell floor stop chance:
+    # with many clusters a site just under the fraction passes in some small cluster by
+    # sampling alone, and a few cells' reads are not independent evidence (shuffled
+    # cell labels test both). A TSS kept this way must also carry the cap signature
+    # (prune_uncapped_alt_TSS's test; none where the library shows no signature). A
+    # PolyA site is considered only with site_cell_clusters_rescue_PolyA, and not with
+    # more than site_cell_clusters_PolyA_max_downstream_A A's in the 10 genomic bases
+    # 3' of it (an oligo-dT template: internal priming). Unclustered barcodes count
+    # only in the pooled totals. Sites kept this way are named in the GTF
+    # (TSS_cluster_kept / PolyA_cluster_kept: the clusters). Without a table the
+    # prunes are unchanged.
+    "site_cell_clusters_tsv": None,
+    "site_cell_clusters_digest": None,  # set by LRAA from the table's content
+    # a table whose barcodes match fewer than this fraction of the barcoded reads of a
+    # contig strand with >= 1000 barcoded reads stops the run: the table and the bam
+    # do not belong together, and the rule would silently do nothing
+    "site_cell_clusters_min_matched_frac": 0.2,
+    # log one SITE_CLUSTER_EVAL line per site the cell-type aware check looks at (tuning aid)
+    "site_cell_clusters_eval_log": False,
+    "site_cell_clusters_min_confidence_z": 3.09,  # one-sided, ~0.001
+    "site_cell_clusters_min_cells": 5,
+    "site_cell_clusters_rescue_PolyA": False,
+    "site_cell_clusters_PolyA_max_downstream_A": 5,  # of the 10 bases 3' of the site
+    # Cell-type aware isoform reprieve (with site_cell_clusters_tsv): a spliced model cut
+    # by filter_isoforms_by_min_isoform_fraction only for its low share of the pooled
+    # gene reads (not by the novel-isoform read floors) is kept when, in some cluster, it
+    # has >= isoform_cell_clusters_min_reads uniquely assignable reads from >=
+    # isoform_cell_clusters_min_cells cells, and its weighted share of the cluster's
+    # gene reads is >= isoform_cell_clusters_min_enrichment x its pooled share with a
+    # Wilson lower bound (z = site_cell_clusters_min_confidence_z, on the weights'
+    # effective sample size) >= the pooled minimum (min_isoform_fraction /
+    # min_frac_gene_unique_reads). Named in the GTF as isoform_cluster_kept.
+    "isoform_cell_clusters_reprieve": False,
+    "isoform_cell_clusters_min_reads": 5,
+    "isoform_cell_clusters_min_cells": 5,
+    "isoform_cell_clusters_min_enrichment": 2.0,
     "min_new_TSS_capped_reads": 2,
     "protect_capped_alt_TSS": True,
     "TSS_cap_G_baseline": "auto",
@@ -1408,6 +1510,12 @@ config = {
     "log_splice_graph_component_timing": True,  # emit timing/memory stats around connected component discovery
     "log_splice_graph_merge_progress_interval_sec": 120.0,  # optional interval (sec) for progress during exon segment merging (0 disables)
     "log_splice_graph_debug_counts": True,  # log node/edge counts at key refinement checkpoints
+    # log level under --debug: "DEBUG" writes every debug file and the decision-level
+    # messages (filters, pruning, terminal adjustments); "TRACE" adds the per-read and
+    # per-read-x-model messages (read mapping, read-to-transcript compatibility,
+    # alignment segments, path scoring), ~99% of a full log (KLC1 minigenome: 2 GB,
+    # 13 M lines, vs 14 MB at DEBUG). Use TRACE to follow single reads.
+    "debug_log_level": "DEBUG",
     # coverage reset progress (recompute base coverage from pretty alignments)
     "show_progress_cov_reset": True,          # show progress while recomputing base coverage
     "cov_reset_update_every_n": 5000,         # fallback: update every N alignments processed

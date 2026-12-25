@@ -257,7 +257,8 @@ Notable keys include:
   supplied `--bam_for_sg` must already be normalized, so a weight is present exactly where
   thinning happened. `--bam_for_sg` is for unchunked runs (`--no_chunk`); the chunked pipeline
   normalizes each chunk itself and refuses it. See `docs/streaming_quantification.md`.
-- Debug: `--debug` enables extensive intermediate artifacts.
+- Debug: `--debug` enables extensive intermediate artifacts. It needs `--region`: on a whole genome its
+  output could fill a disk.
 
 Splice-graph parameters are set via `Splice_graph.init_sg_params(...)` inside `LRAA` to keep
 all graph-level thresholds centralized.

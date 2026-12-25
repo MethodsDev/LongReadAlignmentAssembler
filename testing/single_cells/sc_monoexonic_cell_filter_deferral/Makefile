@@ -75,7 +75,7 @@ test_nonstreaming: $(ISOLATE)
 	    --genome ../data/chrTest.genome.fa --bam ../data/chrTest.full.bam \
 	    --bam_for_sg sg.tagged.bam --no_norm \
 	    --no_chunk --no_stream_reads \
-	    --debug --no_cleanup --no_parallelize_contigs \
+	    --debug --region chrTest:1-8000 --no_cleanup --no_parallelize_contigs \
 	    --output_prefix nonstreaming > run.log 2>&1
 	$(CHECK) --label non-streaming --locus_a retained \
 	    --quant_expr run_nonstreaming/nonstreaming.LRAA.ref-free.quant.expr \
@@ -96,7 +96,7 @@ test_streaming: $(ISOLATE)
 	    --bam_for_sg sg.tagged.bam --no_norm --stream_reads \
 	    --no_rescue_unassigned_reads_via_transcriptome_alignment \
 	    --no_chunk \
-	    --debug --no_cleanup --no_parallelize_contigs \
+	    --debug --region chrTest:1-8000 --no_cleanup --no_parallelize_contigs \
 	    --output_prefix streaming > run.log 2>&1
 	$(CHECK) --label streaming --locus_a filtered \
 	    --quant_expr run_streaming/streaming.LRAA.ref-free.quant.expr \

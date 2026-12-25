@@ -102,6 +102,6 @@ about read **assignment**, not about the chain being assembled from fragments.
 
 Use the single-gene mechanism deep-dive (skill `lraa-reconstruction-eval`): BAM intron-chain scan
 → `quant.tracking` lookup → minigenome extraction (`util/misc/extract_contig_region_inputs.py`) +
-`LRAA --debug` at the data's version, tracing the read across `*.chunked_work/` intermediates
-(`chunk.strand.<±>.bam` → `chunk.<±>.norm.bam` → chunk `quant.tracking.gz`) to find the first
-stage where it disappears.
+`LRAA --debug --region <window>` at the data's version (`--debug` needs `--region`, which runs
+unchunked), tracing the read through the strand and normalized bams to the `quant.tracking.gz` to
+find the first stage where it disappears.

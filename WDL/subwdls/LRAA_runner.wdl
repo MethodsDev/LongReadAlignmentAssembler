@@ -67,6 +67,11 @@ task LRAA_runner_task {
         # arabidopsis-TAIR10 and none.
         Boolean? count_only_immune_genes
         File? count_only_genes_gtf
+        # Cell-type aware TSS / PolyA site pruning (LRAA config site_cell_clusters_tsv):
+        # barcode <tab> cluster. A site failing the support fraction on the pooled reads
+        # is kept when it passes within one cluster's reads (a TSS must be capped).
+        # Discovery only; unset leaves pruning as before.
+        File? site_cell_clusters_tsv
         # LRAA config genome_build (pylib/GenomeBuild.py): human-GRCh38, mouse-GRCm39,
         # mouse-GRCm38, arabidopsis-TAIR10, or none. Picks the bundled rDNA unit, immune
         # gene set and MHC names, and the chromosome lengths the genome is checked
@@ -164,7 +169,7 @@ task LRAA_runner_task {
         Int progress_tail_chars = 5000
     }
     # whether the task adds keys of its own to config_update_json
-    Boolean merge_config = gene_body_counts || defined(count_only_immune_genes) || defined(count_only_genes_gtf) || genome_build != "human-GRCh38"
+    Boolean merge_config = gene_body_counts || defined(count_only_immune_genes) || defined(count_only_genes_gtf) || defined(site_cell_clusters_tsv) || genome_build != "human-GRCh38"
 
 
     # Memory when the caller does not say. Peak is the number of chunks running at once
@@ -350,6 +355,8 @@ if "~{default='' count_only_immune_genes}" in ("true", "false"):
     cfg.setdefault("count_only_immune_genes", "~{default='' count_only_immune_genes}" == "true")
 if "~{default='' count_only_genes_gtf}":
     cfg["count_only_genes_gtf"] = os.path.abspath("~{default='' count_only_genes_gtf}")
+if "~{default='' site_cell_clusters_tsv}" and "~{quant_only}" != "true":
+    cfg["site_cell_clusters_tsv"] = os.path.abspath("~{default='' site_cell_clusters_tsv}")
 with open(path, "wt") as ofh:
     print(json.dumps(cfg), file=ofh)
 MERGE_CONFIG_PY
@@ -579,6 +586,7 @@ workflow LRAA_runner {
         Boolean gene_body_counts = false
         Boolean? count_only_immune_genes
         File? count_only_genes_gtf
+        File? site_cell_clusters_tsv
         String genome_build = "human-GRCh38"
         Float? min_alt_splice_freq
         Float? min_alt_unspliced_freq
@@ -637,6 +645,7 @@ workflow LRAA_runner {
             gene_body_counts=gene_body_counts,
             count_only_immune_genes=count_only_immune_genes,
             count_only_genes_gtf=count_only_genes_gtf,
+            site_cell_clusters_tsv=site_cell_clusters_tsv,
             genome_build=genome_build,
             min_alt_splice_freq=min_alt_splice_freq,
             min_alt_unspliced_freq=min_alt_unspliced_freq,

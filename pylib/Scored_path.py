@@ -248,7 +248,7 @@ class Scored_path:
                 # keep score at 0 if anything goes wrong
                 pass
 
-        logger.debug(
+        logger.log(LRAA_Globals.TRACE, 
             str(self.get_simple_path()) + "\n^^^ computed with score = {}".format(score)
         )
 

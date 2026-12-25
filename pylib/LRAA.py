@@ -2083,7 +2083,7 @@ class LRAA:
                     right_soft_clipping=pretty_alignment.right_soft_clipping,
                 )
 
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "pretty_alignment: {} maps to graph path: {}".format(
                         pretty_alignment, path
                     )
@@ -2208,7 +2208,7 @@ class LRAA:
                 read_count=1,
             )
 
-            logger.debug("paths_list: {} -> mp: {}".format(paths_list, mp))
+            logger.log(LRAA_Globals.TRACE, "paths_list: {} -> mp: {}".format(paths_list, mp))
 
             # Add to multipath counter and capture canonical mp for attaching read ID
             mp_pair = mp_counter.add(mp)
@@ -2356,7 +2356,9 @@ class LRAA:
         InternalPriming.
 
         Moves an end only inward, onto a node lying within that terminal exon; a
-        node outside it is left alone rather than extended to.
+        node outside it is left alone rather than extended to -- except, with
+        snap_models_to_adjacent_sites, a node within half the alt-site window beyond the
+        end, which only the adjacency snap puts on the path.
         """
         exons = [list(seg) for seg in transcript.get_exon_segments()]
         splice_graph = self.get_splice_graph()
@@ -2371,12 +2373,40 @@ class LRAA:
 
         new_lend, new_rend = exons[0][0], exons[-1][1]
 
+        # snap_models_to_adjacent_sites: the node may also lie just beyond the end, where
+        # _snap_nearby_boundary_features_to_path put it (adjacent to the terminal node,
+        # within half the alt-site window); the end then moves out onto it.
+        outward_max = None
+        if LRAA_Globals.config.get("snap_models_to_adjacent_sites", False):
+
+            def half_window(node_id):
+                key = (
+                    "max_dist_between_alt_TSS_sites"
+                    if node_id.startswith("TSS:")
+                    else "max_dist_between_alt_polyA_sites"
+                )
+                return int(LRAA_Globals.config[key] / 2)
+
+            outward_max = half_window
+
         pos = boundary_pos(path[0], "left")
         if pos is not None and exons[0][0] < pos <= exons[0][1]:
+            new_lend = pos
+        elif (
+            pos is not None
+            and outward_max is not None
+            and 0 < exons[0][0] - pos <= outward_max(path[0])
+        ):
             new_lend = pos
 
         pos = boundary_pos(path[-1], "right")
         if pos is not None and exons[-1][0] <= pos < exons[-1][1]:
+            new_rend = pos
+        elif (
+            pos is not None
+            and outward_max is not None
+            and 0 < pos - exons[-1][1] <= outward_max(path[-1])
+        ):
             new_rend = pos
 
         if (new_lend, new_rend) == (exons[0][0], exons[-1][1]):
@@ -2522,6 +2552,9 @@ class LRAA:
         snap_ids = (
             {id(t) for t in snap_terminals_for} if snap_terminals_for else set()
         )
+        snap_models_to_sites = bool(
+            LRAA_Globals.config.get("snap_models_to_adjacent_sites", False)
+        )
 
         # Merge only: a model whose end lies within the whole alt-site window of a
         # TSS/PolyA node in its terminal exon is trimmed onto that node, not only within
@@ -2607,11 +2640,19 @@ class LRAA:
             transcript.clear_simple_path()
             logger.debug("-mapping transcript to graph: {}".format(transcript))
             segments = transcript.get_exon_segments()
+            # snap_models_to_adjacent_sites: this run's models take a site node that
+            # sits directly against their terminal node, as reads do; a model has no
+            # soft clip. Only models whose ends _snap_terminals_to_boundary_nodes then
+            # moves onto the node, so a flag never names a site the model doesn't end on.
+            snap_adjacent = snap_models_to_sites and id(transcript) in snap_ids
             path = self._map_read_to_graph(
                 segments,
                 refine_TSS_simple_path=True,
                 refine_PolyA_simple_path=True,
                 full_window_boundary_trim=full_window_trim,
+                snap_nearby_boundary_features=snap_adjacent,
+                left_soft_clipping=0 if snap_adjacent else None,
+                right_soft_clipping=0 if snap_adjacent else None,
             )
             logger.debug(str(transcript) + " maps to graph as " + str(path))
 
@@ -2682,12 +2723,13 @@ class LRAA:
                 if not isinstance(node_id, str):
                     continue
                 if node_id.startswith("TSS:"):
-                    transcript.set_TSS_read_count(
-                        splice_graph.get_node_obj_via_id(node_id).get_read_support()
-                    )
+                    TSS_node = splice_graph.get_node_obj_via_id(node_id)
+                    transcript.set_TSS_read_count(TSS_node.get_read_support())
+                    transcript.record_cluster_kept_site(TSS_node, "TSS")
                 elif node_id.startswith("POLYA:"):
                     polyA_obj = splice_graph.get_node_obj_via_id(node_id)
                     transcript.set_PolyA_read_count(polyA_obj.get_read_support())
+                    transcript.record_cluster_kept_site(polyA_obj, "PolyA")
                     # as in MultiPath.toTranscript; never cleared here, since a graph
                     # rebuilt from models does not re-derive the sparing
                     ip_spared = polyA_obj.get_ip_spared()
@@ -2796,7 +2838,7 @@ class LRAA:
         full_window_boundary_trim=False,
     ):
 
-        logger.debug("incoming segments: {}".format(alignment_segments))
+        logger.log(LRAA_Globals.TRACE, "incoming segments: {}".format(alignment_segments))
 
         path = list()
 
@@ -2837,7 +2879,7 @@ class LRAA:
                 if internal_segment:
                     path_part.extend(internal_segment)
 
-            logger.debug("segment: {}  mapped to {}".format(segment, path_part))
+            logger.log(LRAA_Globals.TRACE, "segment: {}  mapped to {}".format(segment, path_part))
 
             if path_part:
                 path.extend(path_part)
@@ -2890,7 +2932,7 @@ class LRAA:
             )
 
         if Simple_path_utils.count_exons_in_simple_path(path) == 0:
-            logger.debug("path {} has no exons. Ignoring path.".format(path))
+            logger.log(LRAA_Globals.TRACE, "path {} has no exons. Ignoring path.".format(path))
             return None
 
         if SPACER in path:
@@ -3185,7 +3227,7 @@ class LRAA:
                 overlapping_segments, key=lambda x: (x._rend, x._weight)
             )
 
-        logger.debug("{} overlaps segments: {}".format(segment, overlapping_segments))
+        logger.log(LRAA_Globals.TRACE, "{} overlaps segments: {}".format(segment, overlapping_segments))
 
         for exon_segment in overlapping_segments:
             # check for overlap only  (prev: and not extending beyond feature rend)
@@ -3196,7 +3238,7 @@ class LRAA:
 
                 path.append(exon_segment.get_id())
 
-        logger.debug(
+        logger.log(LRAA_Globals.TRACE, 
             "\t{} restricted to overlapping segments: {}".format(
                 segment, overlapping_segments
             )

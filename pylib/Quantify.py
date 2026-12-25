@@ -759,7 +759,7 @@ class Quantify:
             if top_genes is None:
                 num_paths_unanchored += 1
                 num_read_counts_unanchored += count
-                logger.debug("mp_count_pair unanchored: " + str(mp_count_pair))
+                logger.log(LRAA_Globals.TRACE, "mp_count_pair unanchored: " + str(mp_count_pair))
 
                 continue
 
@@ -786,7 +786,7 @@ class Quantify:
 
                 continue
 
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "mp_count_pair {} anchored to genes: {}".format(
                     mp_count_pair, top_genes
                 )
@@ -797,7 +797,7 @@ class Quantify:
             ## assign reads to transcripts
             gene_isoforms = self.candidate_isoforms_for_genes(top_genes)
 
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "mp_count_pair {} assigned to genes {} with isoforms to test for read assignment:\n\t{}".format(
                     mp,
                     top_genes,
@@ -815,14 +815,14 @@ class Quantify:
             )
 
             if transcripts_assigned is None:
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "mp_count_pair {} maps to gene but no isoform(transcript)".format(
                         mp_count_pair
                     )
                 )
                 self._unassigned_mp_count_pairs.append(mp_count_pair)
             else:
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "mp_count_pair {} maps to transcripts:\n{}".format(
                         mp_count_pair,
                         "\n".join(
@@ -846,7 +846,7 @@ class Quantify:
                     transcript_id = transcript.get_transcript_id()
                     mp_read_weight = transcript_read_weights[transcript_id]
                     # read_names = mp.get_read_names()
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "Assigning {} mp: {} read weights as: {}".format(
                             transcript.get_transcript_id(),
                             mp.toShortDescr(),
@@ -901,7 +901,7 @@ class Quantify:
 
         audit_txt = "\n".join([prefix + x for x in lines])
 
-        logger.debug(audit_txt)
+        logger.log(LRAA_Globals.TRACE, audit_txt)
         logger.info(audit_txt)
 
         if num_read_counts_unanchored > 0:
@@ -1282,7 +1282,7 @@ class Quantify:
 
         transcripts_compatible_with_read = list()
 
-        logger.debug("** Assessing transcript compatibility for: {}".format(mp))
+        logger.log(LRAA_Globals.TRACE, "** Assessing transcript compatibility for: {}".format(mp))
 
         for i, transcript in enumerate(transcripts):
             transcript_sp = transcript._simplepath
@@ -1290,7 +1290,7 @@ class Quantify:
             transcript_id = transcript.get_transcript_id()
             mp_descr = mp.toShortDescr()
 
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "* evaluating transcript {} compatibility with mp: {}".format(
                     transcript_id, mp_descr
                 )
@@ -1298,7 +1298,7 @@ class Quantify:
 
             assert transcript_sp is not None
 
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "[{} trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}] -evaluating [{}/{}] transcript: {} {}".format(
                     mp_descr,
                     trim_TSS_polyA,
@@ -1370,7 +1370,7 @@ class Quantify:
                         )
 
                     if fail_msg is not None:
-                        logger.debug(
+                        logger.log(LRAA_Globals.TRACE, 
                             "[{} trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}] -evaluating [{}/{}] transcript: {} {}, FAIL MSG: {}".format(
                                 mp_descr,
                                 trim_TSS_polyA,
@@ -1392,7 +1392,7 @@ class Quantify:
                 ##################################################
 
                 if transcript_sp == read_sp:
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} IDENTICAL with transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1404,7 +1404,7 @@ class Quantify:
                     )
                     transcripts_compatible_with_read.append(transcript)
                 else:
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} NOT_identical with transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1425,7 +1425,7 @@ class Quantify:
                     >= fraction_read_align_overlap
                 ):
 
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} FSM with transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1442,7 +1442,7 @@ class Quantify:
 
                 # check for transcript path fully containing the splice pattern of the read
                 if (SPU.path_A_contains_path_B(transcript_sp, read_sp)):
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} COMPATIBLE and CONTAINED by transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1468,7 +1468,7 @@ class Quantify:
                     >= fraction_read_align_overlap
                 ):
 
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} COMPATIBLE (ordered introns within read span + overlap) with transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1495,7 +1495,7 @@ class Quantify:
                     >= fraction_read_align_overlap
                 ):
 
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} COMPATIBLE with transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1509,7 +1509,7 @@ class Quantify:
                     transcripts_compatible_with_read.append(transcript)
 
                 else:
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "{} [trim_TSS_polyA={} test_type={} anchor_PolyA_TSS={}]  Read {} NOT_compatible with transcript {}".format(
                             mp_descr,
                             trim_TSS_polyA,
@@ -1523,12 +1523,12 @@ class Quantify:
                 RuntimeError("not recognizing test type: " + test_type)
 
         if len(transcripts_compatible_with_read) == 0:
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "{} NO TRANSCRIPTS FOUND COMPATIBLE WITH READ.".format(mp_descr)
             )
             return None
         else:
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "{} FOUND COMPATIBLE WITH\n{}".format(
                     mp_descr,
                     "\n".join([str(x) for x in transcripts_compatible_with_read]),
@@ -1669,7 +1669,7 @@ class Quantify:
         for transcript in transcripts_assigned:
             transcript_id = transcript.get_transcript_id()
             dist = transcript_id_to_three_prime_dist[transcript_id]
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "transcript {} has three_prime_dist: {} and total_sum_dists_all_trans: {}".format(
                     transcript_id, dist, sum_dists
                 )

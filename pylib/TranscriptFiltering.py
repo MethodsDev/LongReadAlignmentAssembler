@@ -10,6 +10,7 @@ import Util_funcs
 from Quantify import Quantify
 from collections import defaultdict
 import LRAA_Globals
+import SiteClusters
 from LRAA_Globals import SPACER, DEBUG
 import logging
 from math import log
@@ -34,7 +35,7 @@ _FILTER_DECISION_FIELDS = (
     "verdict transcript_id unique_reads gene_reads frac_unique "
     "isoform_fraction FSM_reads n_introns carriers_standing novel_splice "
     "near_unique effectively_unique "
-    "contig strand filtering_round chain"
+    "contig strand filtering_round chain lend rend has_TSS has_PolyA"
 ).split()
 
 _filter_decision_ofh = None
@@ -887,11 +888,26 @@ def filter_isoforms_by_min_isoform_fraction(
 
     all_transcripts_retained = list()
 
+    # Cell-type aware isoform reprieve (isoform_cell_clusters_reprieve, with the
+    # site_cell_clusters_tsv table): a spliced model cut here only for its low share of
+    # the pooled gene reads is kept when it is well supported within some cell cluster
+    # (SiteClusters.isoform_kept_by_clusters). The eval log (site_cell_clusters_eval_log)
+    # records every model cut on share or kept by a reprieve, with its cluster support.
+    iso_clusters = SiteClusters.get_barcode_clusters()
+    iso_reprieve = bool(iso_clusters) and LRAA_Globals.config.get(
+        "isoform_cell_clusters_reprieve", False
+    )
+    iso_eval_log = bool(iso_clusters) and LRAA_Globals.config.get(
+        "site_cell_clusters_eval_log", False
+    )
+    iso_min_frac = max(min_isoform_fraction, min_frac_gene_unique_reads)
+
     # examine each gene separately:
 
     for gene_id, isoforms_of_gene in gene_id_to_transcripts.items():
 
         isoforms_were_filtered = True  # init for loop
+        iso_mp_cache = dict()  # multipath -> cluster tally, for this gene
 
         q = Quantify(run_EM, max_EM_iterations, quant_mode="draft")
 
@@ -931,6 +947,7 @@ def filter_isoforms_by_min_isoform_fraction(
             gene_read_count = gene_id_to_read_count[gene_id]
 
             num_isoforms_of_gene_filtered = 0
+            iso_gene_tot = None  # cluster totals of the gene's reads, made on first need
 
             # Bare get_isoform_fraction() is a float with no tie-break, and this
             # is a weakest-first greedy removal: two isoforms on the same
@@ -1118,6 +1135,85 @@ def filter_isoforms_by_min_isoform_fraction(
                     transcripts_retained.append(transcript)
                     verdict = "retained"
 
+                share_cut = verdict in (
+                    "filtered_low_unique_or_isoform_fraction",
+                    "filtered_aggressive",
+                )
+                if (iso_reprieve and share_cut) or (
+                    iso_eval_log
+                    and (share_cut or verdict.startswith("retained_"))
+                ):
+                    if iso_gene_tot is None:
+                        iso_gene_tot = SiteClusters.gene_cluster_totals(
+                            frac_read_assignments, iso_clusters, iso_mp_cache
+                        )
+                    iso_own = SiteClusters.isoform_unique_cluster_support(
+                        transcript_id,
+                        frac_read_assignments,
+                        n_compat_mp,
+                        iso_clusters,
+                        iso_mp_cache,
+                    )
+                    # spliced, and the absolute novel-isoform floors still hold:
+                    # the reprieve answers only the pooled-share question
+                    eligible = bool(transcript_pattern) and (
+                        transcript.has_novel_splice_pattern() is not True
+                        or (
+                            transcript_unique_read_count
+                            >= min_unique_reads_novel_isoform
+                            and (
+                                min_FSM_reads_novel_isoform <= 0
+                                or num_FSM_reads >= min_FSM_reads_novel_isoform
+                            )
+                        )
+                    )
+                    iso_kept = (
+                        SiteClusters.isoform_kept_by_clusters(
+                            iso_own, iso_gene_tot, frac_gene_unique_reads, iso_min_frac
+                        )
+                        if eligible
+                        else []
+                    )
+                    verdict_before = verdict
+                    if iso_reprieve and share_cut and iso_kept:
+                        transcripts_retained.append(transcript)
+                        verdict = "retained_cluster_enriched"
+                        transcript.record_cluster_kept_isoform(iso_kept)
+                    if iso_eval_log:
+                        logger.info(
+                            "ISO_CLUSTER_EVAL\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.5f}\t{}\t{}\t{}\t{}\t{}\t{}".format(
+                                verdict_before,
+                                verdict,
+                                transcript_id,
+                                transcript.get_contig_acc(),
+                                transcript.get_strand(),
+                                ",".join(
+                                    "{}-{}".format(a, b)
+                                    for a, b in transcript.get_introns()
+                                )
+                                or "monoexonic",
+                                transcript.has_novel_splice_pattern(),
+                                frac_gene_unique_reads,
+                                transcript_unique_read_count,
+                                num_FSM_reads,
+                                filtering_round,
+                                ",".join(iso_kept) if iso_kept else "-",
+                                ";".join(
+                                    "{}:{}/{:.2f}/{}/{}/{:.2f}/{:.2f}".format(
+                                        c,
+                                        iso_own.get(c, (0, 0.0, 0))[0],
+                                        iso_own.get(c, (0, 0.0, 0))[1],
+                                        iso_own.get(c, (0, 0.0, 0))[2],
+                                        g[0],
+                                        g[1],
+                                        g[2],
+                                    )
+                                    for c, g in sorted(iso_gene_tot.items())
+                                ),
+                                "{}-{}".format(*transcript.get_coords()[0:2]),
+                            )
+                        )
+
                 if verdict.startswith("filtered"):
                     isoforms_were_filtered = True
                     num_filtered_isoforms += 1
@@ -1177,6 +1273,12 @@ def filter_isoforms_by_min_isoform_fraction(
                         )
                         if transcript.get_introns()
                         else "monoexonic",
+                        # model ends and whether they are TSS / PolyA nodes: lets an
+                        # offline test count full-length (TSS-to-PolyA) reads per cell
+                        transcript.get_coords()[0],
+                        transcript.get_coords()[1],
+                        transcript.has_TSS(),
+                        transcript.has_PolyA(),
                     )
 
             logger.debug(

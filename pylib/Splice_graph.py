@@ -15,6 +15,7 @@ from Pretty_alignment_manager import Pretty_alignment_manager
 import LRAA_Globals
 import Util_funcs
 import JunctionQuality
+import SiteClusters
 import statistics
 
 logger = logging.getLogger(__name__)
@@ -221,7 +222,7 @@ class Splice_graph:
                     target_range_len = range_rend - range_lend + 1
                     frac_target_range_len_overlap = overlap_len / target_range_len
 
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "\t\tRange {}-{} overlaps {}, overlap_len = {}, frac_feature_overlap = {:.3f}, frac_range_overlap = {:.3f}".format(
                             range_lend,
                             range_rend,
@@ -283,7 +284,18 @@ class Splice_graph:
         # passing it positionally got quant_mode=False and its transcripts treated as
         # a reference set.  Additions to this signature go on the end.
         reference_transcripts=None,
+        # combined_graph_fixed_sites: {"TSS": [TSS objs], "POLYA": [PolyAsite objs]} from
+        # the ME/SE graphs. Given, this build takes them as its sites -- no read-based
+        # site calling, no site filtering -- and recounts their read support.
+        fixed_sites=None,
     ):
+
+        self._fixed_sites = fixed_sites
+
+        # the graph pass's read set, for SiteClusters.count_exact (cell-type aware site
+        # pruning counts full-bam reads under the same split)
+        self._restrict_splice_type = restrict_splice_type
+        self._SE_read_encapsulation_mask = SE_read_encapsulation_mask
 
         # allow single BAM path or a list/tuple of BAM paths for accumulation
         bam_files = None
@@ -469,7 +481,12 @@ class Splice_graph:
             self.write_intron_exon_splice_graph_bed_files("__prefilter_r2", pad=0)
             self.describe_graph("__prefilter_r2.graph")
         # Filtering boundary features requires component-local support totals.
-        if len(self._TSS_objs) > 0 or len(self._PolyA_objs) > 0:
+        if getattr(self, "_fixed_sites", None) is not None:
+            # combined_graph_fixed_sites: the sites were judged in the graph they came
+            # from; this build does not judge them again.
+            self._merge_neighboring_proximal_unbranched_exon_segments()
+
+        elif len(self._TSS_objs) > 0 or len(self._PolyA_objs) > 0:
             connected_components = self._discover_connected_components_with_progress(
                 contig_acc, contig_strand
             )
@@ -805,6 +822,13 @@ class Splice_graph:
         ## do not count boundaries with soft clipping for TSS sites.  TODO:// examine polyA on reads for polyA sites.
         TSS_position_counter = defaultdict(int)
         polyA_position_counter = defaultdict(int)
+        # cell-type aware site pruning (site_cell_clusters_tsv): the same read ends,
+        # split by the read's cell cluster; discovery only
+        site_clusters = None if quant_mode else SiteClusters.get_barcode_clusters()
+        TSS_cluster_counter = SiteClusters.new_cluster_counter() if site_clusters else None
+        polyA_cluster_counter = SiteClusters.new_cluster_counter() if site_clusters else None
+        n_site_reads_barcoded = 0
+        n_site_reads_clustered = 0
         # TSS position -> {(5' G-run length, read is spliced): weighted informative
         # reads}; only with prune_uncapped_alt_TSS or require_cap_for_new_TSS, and only
         # in discovery: both rules decide which TSSs models may start at, and a
@@ -873,6 +897,15 @@ class Splice_graph:
             # weight is 1 and counting is unchanged.
             read_weight = pretty_alignment.get_normalization_weight()
 
+            read_cluster = None
+            if site_clusters is not None:
+                read_barcode = SiteClusters.barcode_of_read_name(read_name)
+                if read_barcode is not None:
+                    n_site_reads_barcoded += 1
+                    read_cluster = site_clusters.get(read_barcode)
+                    if read_cluster is not None:
+                        n_site_reads_clustered += 1
+
             TSS_pos, polyA_pos = (
                 (align_lend, align_rend)
                 if contig_strand == "+"
@@ -894,6 +927,10 @@ class Splice_graph:
 
             if TSS_pos_soft_clipping <= LRAA_Globals.config["max_soft_clip_at_TSS"]:
                 TSS_position_counter[TSS_pos] += read_weight
+                if read_cluster is not None:
+                    v = TSS_cluster_counter[read_cluster][TSS_pos]
+                    v[0] += read_weight
+                    v[1] += 1
                 if TSS_cap_counter is not None:
                     G_run = pretty_alignment.get_five_prime_G_run()
                     if G_run is not None and not self._genomic_G_upstream_of_TSS(
@@ -923,6 +960,10 @@ class Splice_graph:
 
             if polyA_pos_soft_clipping <= LRAA_Globals.config["max_soft_clip_at_PolyA"]:
                 polyA_position_counter[polyA_pos] += read_weight
+                if read_cluster is not None:
+                    v = polyA_cluster_counter[read_cluster][polyA_pos]
+                    v[0] += read_weight
+                    v[1] += 1
                 if POLYA_reads_ofh is not None:
                     print(
                         "\t".join(
@@ -942,7 +983,7 @@ class Splice_graph:
 
             alignment_segments = pretty_alignment.get_pretty_alignment_segments()
             # print("Pretty alignment segments: " + str(alignment_segments))
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "Pretty alignment for read {} : {}".format(
                     read_name, str(alignment_segments)
                 )
@@ -957,7 +998,7 @@ class Splice_graph:
                 )
 
                 # print("introns list: " + str(introns_list))
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "\tread {} : introns found: {}".format(read_name, str(introns_list))
                 )
                 if chain_counter is not None and introns_list:
@@ -1049,7 +1090,7 @@ class Splice_graph:
                 )
                 intron_obj.add_read_types(list(read_types))
 
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "Adding intron {} with frac_intron_support {}".format(
                         intron_coords_key, frac_intron_support
                     )
@@ -1077,7 +1118,26 @@ class Splice_graph:
 
         # Define TSS and PolyA sites
         #    unless it's derived from the input annotation in quant-only mode, in which case we'll limit ourselves to that.
-        if not (quant_mode and (len(self._TSS_objs) > 0 or len(self._PolyA_objs) > 0)):
+        if getattr(self, "_fixed_sites", None) is not None:
+            self._incorporate_fixed_sites(
+                contig_acc, contig_strand, TSS_position_counter, polyA_position_counter
+            )
+
+        elif not (quant_mode and (len(self._TSS_objs) > 0 or len(self._PolyA_objs) > 0)):
+
+            if site_clusters is not None:
+                SiteClusters.check_match_rate(
+                    n_site_reads_barcoded,
+                    n_site_reads_clustered,
+                    f"{contig_acc}{contig_strand}",
+                )
+                logger.info(
+                    "[%s%s] cell-type aware site pruning: %d of %d barcoded reads in a cluster",
+                    contig_acc,
+                    contig_strand,
+                    n_site_reads_clustered,
+                    n_site_reads_barcoded,
+                )
 
             if LRAA_Globals.config["infer_TSS"]:
                 self._incorporate_TSS_objects(
@@ -1085,11 +1145,15 @@ class Splice_graph:
                     contig_strand,
                     TSS_position_counter,
                     TSS_cap_counter=TSS_cap_counter,
+                    cluster_counter=TSS_cluster_counter,
                 )
 
             if LRAA_Globals.config["infer_PolyA"]:
                 self._incorporate_PolyA_objects(
-                    contig_acc, contig_strand, polyA_position_counter
+                    contig_acc,
+                    contig_strand,
+                    polyA_position_counter,
+                    cluster_counter=polyA_cluster_counter,
                 )
 
         return
@@ -1117,6 +1181,74 @@ class Splice_graph:
             if abs(lend - position) <= window:
                 return obj
         return None
+
+    def _incorporate_fixed_sites(
+        self, contig_acc, contig_strand, TSS_position_counter, polyA_position_counter
+    ):
+        """combined_graph_fixed_sites: make this graph's TSS/PolyA sites copies of the
+        given ones (self._fixed_sites), at the same positions, with read support
+        recounted from this build's read ends: each read-end position goes to the
+        nearest given site within the alt-site window. A site keeps at least the support
+        it had in its own graph. Verdicts made there travel with it: cap counts, the
+        clusters that kept it, PAS-provisional status."""
+        kinds = (
+            ("TSS", TSS, TSS_position_counter, "max_dist_between_alt_TSS_sites",
+             self._TSS_objs, LRAA_Globals.config["infer_TSS"]),
+            ("POLYA", PolyAsite, polyA_position_counter,
+             "max_dist_between_alt_polyA_sites", self._PolyA_objs,
+             LRAA_Globals.config["infer_PolyA"]),
+        )
+        for kind, cls, counter, window_key, objs, enabled in kinds:
+            if not enabled:
+                continue
+            given = [
+                s for s in (self._fixed_sites.get(kind) or [])
+                if s.get_orient() == contig_strand
+            ]
+            if not given:
+                continue
+            window = LRAA_Globals.config[window_key]
+            given = sorted(given, key=lambda s: s.get_coords()[0])
+            given_pos = [s.get_coords()[0] for s in given]
+            support = [0.0] * len(given)
+            for pos, n in counter.items():
+                i = bisect.bisect_left(given_pos, pos)
+                best = None
+                for j in (i - 1, i):
+                    if 0 <= j < len(given_pos):
+                        d = abs(given_pos[j] - pos)
+                        if d <= window and (best is None or d < best[0]):
+                            best = (d, j)
+                if best is not None:
+                    support[best[1]] += n
+            have = {o.get_coords()[0] for o in objs}
+            n_new = 0
+            for src, n in zip(given, support):
+                pos = src.get_coords()[0]
+                if pos in have:
+                    continue  # a second bam of the same build
+                obj = cls(contig_acc, pos, pos, contig_strand,
+                          max(n, src.get_read_support()))
+                if kind == "TSS":
+                    obj.set_cap_counts(getattr(src, "_cap_informative", 0),
+                                       getattr(src, "_cap_marked", 0))
+                elif src.is_pas_provisional():
+                    obj.set_pas_provisional()
+                if getattr(src, "cluster_kept", None):
+                    obj.cluster_kept = src.cluster_kept
+                # "ME" or "SE": an SE-only site may end only an unspliced model
+                obj.site_origin = getattr(src, "site_origin", None)
+                objs.append(obj)
+                have.add(pos)
+                n_new += 1
+            logger.info(
+                "[{}{}] combined graph fixed sites: {} {} sites taken as given".format(
+                    contig_acc, contig_strand, n_new, kind
+                )
+            )
+        if LRAA_Globals.DEBUG:
+            append_log_file("__prefilter_TSS_info.bed", self._TSS_objs)
+            append_log_file("__prefilter_PolyAsite_info.bed", self._PolyA_objs)
 
     # (contig, strand) -> (baseline, active), per process; see
     # _calibrate_TSS_cap_signature
@@ -1258,6 +1390,7 @@ class Splice_graph:
         TSS_position_counter,
         from_reads=True,
         TSS_cap_counter=None,
+        cluster_counter=None,
     ):
 
         if LRAA_Globals.DEBUG:
@@ -1274,6 +1407,7 @@ class Splice_graph:
             TSS_position_counter,
             window,
             LRAA_Globals.config["min_alignments_define_TSS_site"],
+            return_members=True,
         )
 
         # Read pass only, in EVERY mode -- merge included, which has no read pass at all.
@@ -1294,7 +1428,7 @@ class Splice_graph:
 
         new_read_TSS_objs = list()
         for TSS_peak in TSS_grouped_positions:
-            position, count = TSS_peak
+            position, count, members = TSS_peak
 
             if (
                 Splice_graph._site_within_window(self._TSS_objs, position, window)
@@ -1314,6 +1448,8 @@ class Splice_graph:
                 site_count = LRAA_Globals.config["min_alignments_define_TSS_site"]
 
             TSS_obj = TSS(contig_acc, position, position, contig_strand, site_count)
+            if from_reads and cluster_counter:
+                SiteClusters.set_site_cluster_support(TSS_obj, members, cluster_counter)
             self._TSS_objs.append(TSS_obj)
             new_read_TSS_objs.append(TSS_obj)
 
@@ -1485,7 +1621,12 @@ class Splice_graph:
         return True
 
     def _incorporate_PolyA_objects(
-        self, contig_acc, contig_strand, polyA_position_counter, from_reads=True
+        self,
+        contig_acc,
+        contig_strand,
+        polyA_position_counter,
+        from_reads=True,
+        cluster_counter=None,
     ):
 
         if LRAA_Globals.DEBUG:
@@ -1502,6 +1643,7 @@ class Splice_graph:
             polyA_position_counter,
             window,
             LRAA_Globals.config["min_alignments_define_polyA_site"],
+            return_members=True,
         )
 
         n_internally_primed = 0
@@ -1516,7 +1658,7 @@ class Splice_graph:
             pas_motifs, pas_window = Util_funcs.resolve_polyA_signal_settings()
 
         for polyA_site_grouping in PolyA_grouped_positions:
-            position, count = polyA_site_grouping
+            position, count, members = polyA_site_grouping
             pas_provisional = False
 
             # Reject a candidate whose downstream genome is itself A-rich: the oligo-dT
@@ -1585,6 +1727,8 @@ class Splice_graph:
                 site_count = LRAA_Globals.config["min_alignments_define_polyA_site"]
 
             polyA_obj = PolyAsite(contig_acc, position, position, contig_strand, site_count)
+            if from_reads and cluster_counter:
+                SiteClusters.set_site_cluster_support(polyA_obj, members, cluster_counter)
             if pas_provisional:
                 polyA_obj.set_pas_provisional()
                 n_pas_provisional += 1
@@ -3199,15 +3343,44 @@ class Splice_graph:
 
         # start at a left-branched exon segment or no predecessors.
 
+        # merge_segment_breaks_near_sites: a break between positions a and a+1 that
+        # exists only as an input transcript boundary does not block the merge when it
+        # lies within the alt-site window inward of a TSS / PolyA node now in the graph.
+        # Inward: for a site on a model's left end (TSS on +, PolyA on -) the bases
+        # P..P+W-1; for one on its right end (PolyA on +, TSS on -) the bases P-W..P-1.
+        ignorable_break_starts = set()
+        if LRAA_Globals.config.get("merge_segment_breaks_near_sites", False):
+            strand = self._contig_strand
+            for site_node in self._splice_graph.nodes:
+                if type(site_node) == TSS:
+                    W = LRAA_Globals.config["max_dist_between_alt_TSS_sites"]
+                    left_end = strand == "+"
+                elif type(site_node) == PolyAsite:
+                    W = LRAA_Globals.config["max_dist_between_alt_polyA_sites"]
+                    left_end = strand == "-"
+                else:
+                    continue
+                P = site_node.get_coords()[0]
+                if left_end:
+                    ignorable_break_starts.update(range(P, P + W))
+                else:
+                    ignorable_break_starts.update(range(P - W, P))
+
+        def input_boundary_break(a):
+            # break between a and a+1 registered by an input transcript's ends
+            if a in ignorable_break_starts:
+                return False
+            return (
+                a in self._input_transcript_rend_boundaries
+                or (a + 1) in self._input_transcript_lend_boundaries
+            )
+
         ## identify all exon segments that are not preceded by exon segments
         def branched_left(node):
             assert type(node) == Exon
 
             lend, rend = node.get_coords()
-            if (
-                lend in self._input_transcript_lend_boundaries
-                or (lend - 1) in self._input_transcript_rend_boundaries
-            ):
+            if input_boundary_break(lend - 1):
                 return True
 
             if len(list(self._splice_graph.predecessors(node))) > 1:
@@ -3220,10 +3393,7 @@ class Splice_graph:
 
             lend, rend = node.get_coords()
 
-            if (
-                rend in self._input_transcript_rend_boundaries
-                or (rend + 1) in self._input_transcript_lend_boundaries
-            ):
+            if input_boundary_break(rend):
                 return True
 
             if len(list(self._splice_graph.successors(node))) > 1:
@@ -3923,6 +4093,16 @@ class Splice_graph:
                     last_log_t = time.time()
 
             if TSS_to_purge:
+                TSS_to_purge = self._keep_cluster_supported_sites(
+                    TSS_to_purge,
+                    TSS_list + TSS_to_purge,
+                    min_TSS_iso_fraction,
+                    LRAA_Globals.config["min_alignments_define_TSS_site"],
+                    require_cap=True,
+                    cap_active=cap_active,
+                )
+
+            if TSS_to_purge:
                 logger.debug(
                     "Purging TSSs due to min isoform fraction requirements: {}".format(
                         TSS_to_purge
@@ -4153,6 +4333,131 @@ class Splice_graph:
 
         return [x for x in PolyA_list if x not in to_purge]
 
+    def _keep_cluster_supported_sites(
+        self, to_purge, all_sites, min_frac, min_reads, require_cap, cap_active=False
+    ):
+        """Cell-type aware pruning (site_cell_clusters_tsv): of the sites failing the
+        pooled support fraction, keep those passing it within some cell cluster's reads
+        (SiteClusters.kept_by_clusters); a TSS must also carry the cap signature.
+        Returns the sites still to purge; a kept site records its clusters in
+        .cluster_kept."""
+        if not any(getattr(x, "cluster_support", None) for x in to_purge):
+            return to_purge
+        if require_cap and not cap_active:
+            return to_purge
+        # Exact reads and cells per cluster from the full bam (SiteClusters.count_exact),
+        # for the component's sites, when some failing site could reach min_reads in a
+        # cluster (its weighted cluster count estimates the true one).
+        # With a full bam the test is made only on exact counts. The full-bam lookup is
+        # skipped when no failing site comes near min_reads in any cluster: its weighted
+        # cluster count estimates the exact one (with sampling noise where the reads
+        # were thinned, hence the margin).
+        if SiteClusters.get_full_bam():
+            if not any(
+                max((getattr(x, "cluster_support", None) or {0: 0}).values())
+                >= 0.5 * min_reads
+                for x in to_purge
+            ):
+                return to_purge
+            SiteClusters.count_exact(self, all_sites, "TSS" if require_cap else "PolyA")
+        max_down_A = LRAA_Globals.config.get("site_cell_clusters_PolyA_max_downstream_A")
+        still_purge = list()
+        n_kept = 0
+        eval_log = LRAA_Globals.config.get("site_cell_clusters_eval_log", False)
+        for site in to_purge:
+            clusters = SiteClusters.kept_by_clusters(site, all_sites, min_frac, min_reads)
+            down_A = None
+            if not require_cap:
+                down_A = Util_funcs.downstream_A_count(
+                    self._contig_seq_str, site.get_coords()[0], self._contig_strand
+                )
+            if eval_log:
+                self._log_site_cluster_eval(site, all_sites, clusters, require_cap, down_A)
+            if clusters and down_A is not None and max_down_A is not None and down_A > max_down_A:
+                # an A-rich genomic 3' flank: the oligo-dT primer had a template, so a
+                # site kept only by a cluster is too likely internally primed
+                clusters = []
+            if clusters and (not require_cap or self._TSS_is_capped(site)):
+                site.cluster_kept = clusters
+                n_kept += 1
+                logger.debug(
+                    "-keeping {} by cell cluster(s) {}".format(site, ",".join(clusters))
+                )
+            else:
+                still_purge.append(site)
+        if n_kept:
+            logger.info(
+                "[{}{}] kept {} {} site(s) supported within a cell cluster".format(
+                    self._contig_acc,
+                    self._contig_strand,
+                    n_kept,
+                    "TSS" if require_cap else "PolyA",
+                )
+            )
+        return still_purge
+
+    def _log_site_cluster_eval(self, site, all_sites, clusters, is_TSS, down_A=None):
+        """One SITE_CLUSTER_EVAL line per candidate (config site_cell_clusters_eval_log):
+        kind, contig, strand, position, pooled reads / pooled total, cap fraction,
+        passing clusters, every cluster's reads/total/best other site's reads, and the
+        component (its first site position), then each cluster's raw reads/total --
+        for tuning the rule."""
+        pooled_tot = sum(s.get_read_support() for s in all_sites)
+        tots = defaultdict(float)
+        for s in all_sites:
+            for c, n in (getattr(s, "cluster_support", None) or {}).items():
+                tots[c] += n
+        own = getattr(site, "cluster_support", None) or {}
+        best_other = defaultdict(float)
+        for s in all_sites:
+            if s is site:
+                continue
+            for c, n in (getattr(s, "cluster_support", None) or {}).items():
+                best_other[c] = max(best_other[c], n)
+        own_reads = getattr(site, "cluster_reads", None) or {}
+        tot_reads = defaultdict(float)
+        for s in all_sites:
+            for c, n in (getattr(s, "cluster_reads", None) or {}).items():
+                tot_reads[c] += n
+        # exact full-bam counts (SiteClusters.count_exact), when made: site reads /
+        # component reads / site cells per cluster; NA otherwise
+        own_exact = getattr(site, "cluster_exact", None) or {}
+        have_exact = getattr(site, "cluster_exact", None) is not None
+        tot_exact = defaultdict(int)
+        for s in all_sites:
+            for c, (n, _) in (getattr(s, "cluster_exact", None) or {}).items():
+                tot_exact[c] += n
+
+        def exact_fields(c):
+            if not have_exact:
+                return ("NA", "NA", "NA")
+            n, cells = own_exact.get(c, (0, 0))
+            return (n, tot_exact[c], cells)
+
+        cap = self._TSS_cap_frac(site) if is_TSS else None
+        component = min(s.get_coords()[0] for s in all_sites)
+        logger.info(
+            "SITE_CLUSTER_EVAL\t{}\t{}\t{}\t{}\t{:.2f}\t{:.2f}\t{}\t{}\t{}\t{}\t{}".format(
+                "TSS" if is_TSS else "PolyA",
+                self._contig_acc,
+                self._contig_strand,
+                site.get_coords()[0],
+                site.get_read_support(),
+                pooled_tot,
+                "NA" if cap is None else "{:.3f}".format(cap),
+                ",".join(clusters) if clusters else "-",
+                ";".join(
+                    "{}:{:.2f}/{:.2f}/{:.2f}/{:.0f}/{:.0f}/{}/{}/{}".format(
+                        c, own.get(c, 0.0), tots[c], best_other[c], own_reads.get(c, 0), tot_reads[c],
+                        *exact_fields(c)
+                    )
+                    for c in sorted(set(tots) | set(own_exact))
+                ),
+                component,
+                "NA" if down_A is None else down_A,
+            )
+        )
+
     def _eliminate_low_support_PolyA(self, node_list):
         logger.info(
             f"[{self._contig_acc}{self._contig_strand}] pruning low support PolyA ..."
@@ -4203,6 +4508,17 @@ class Splice_graph:
                     except Exception:
                         pass
                     last_log_t = time.time()
+
+            if PolyA_to_purge and LRAA_Globals.config.get(
+                "site_cell_clusters_rescue_PolyA", False
+            ):
+                PolyA_to_purge = self._keep_cluster_supported_sites(
+                    PolyA_to_purge,
+                    PolyA_list + PolyA_to_purge,
+                    min_PolyA_iso_fraction,
+                    LRAA_Globals.config["min_alignments_define_polyA_site"],
+                    require_cap=False,
+                )
 
             if PolyA_to_purge:
                 logger.debug(
@@ -4338,7 +4654,7 @@ def filter_non_peaky_positions(
     window_enrichment_factor = LRAA_Globals.config["TSS_window_read_enrich_factor"]
 
     for grouped_position in grouped_position_counts:
-        position, count = grouped_position
+        position = grouped_position[0]
         position_real_count = position_counter[position]
 
         adjacent_counts = [0, 0]
@@ -4380,8 +4696,42 @@ def filter_non_peaky_positions(
 
 
 def aggregate_sites_within_window(
-    pos_counter, max_distance_between_aggregated_sites, min_count_aggregated_site
+    pos_counter,
+    max_distance_between_aggregated_sites,
+    min_count_aggregated_site,
+    return_members=False,
+    nearest_peak=None,
+    dense_window=None,
 ):
+    """Group read-end positions into sites.
+
+    Peaks are picked greedily, highest single-position count first (ties: higher
+    windowed count), each taking every not-yet-claimed position within
+    max_distance_between_aggregated_sites. Returns [position, aggregated_count] per
+    site with aggregated_count >= min_count_aggregated_site, or with return_members
+    [position, aggregated_count, member_positions].
+
+    nearest_peak (default: config site_grouping_nearest_peak): keep the same peaks but
+    give each position to the nearest peak within the window (ties: the earlier-picked
+    peak), instead of to whichever peak was picked first. Greedy claiming lets the
+    first of two peaks closer than twice the window take starts that sit next to the
+    second.
+
+    dense_window (default: config site_position_dense_window; 0 = off): pick peaks in
+    two steps instead. Rank read-end positions by the count within +/- dense_window of
+    them, highest first; the first unclaimed one names a neighbourhood, and the site is
+    the tallest unclaimed position inside it. The tallest single base alone flips
+    between graph builds when two read-end clusters lie within one window: a broad
+    cluster with more reads loses to a sharper one whose top base is a little taller,
+    and the multi-exon-only and all-read builds disagree on which base that is
+    (MEASURED, CSK PolyA, PBMC: 26171 at assembly, 26196 at rebuild; the two-step pick
+    gives 26171 in both). Windowed mass alone is stable but its centre can fall between
+    the clusters, on a base with no read ends.
+    """
+    if nearest_peak is None:
+        nearest_peak = bool(LRAA_Globals.config.get("site_grouping_nearest_peak", False))
+    if dense_window is None:
+        dense_window = int(LRAA_Globals.config.get("site_position_dense_window", 0) or 0)
 
     position_count_structs = list()
 
@@ -4430,20 +4780,68 @@ def aggregate_sites_within_window(
             k += 1
 
     # now capture the peaks
-    peak_sites = list()
+    peaks = list()  # [peak struct, member positions], in pick order
     agg_count_sorted_position_count_structs = sorted(
         position_count_structs,
         key=lambda x: (x["count"], x["aggregated_count"]),
         reverse=True,
     )
 
+    if dense_window > 0:
+        # two-step pick: densest neighbourhood first, then its tallest unclaimed base
+        positions_sorted = [st["position"] for st in position_count_structs]
+        prefix = [0.0]
+        for st in position_count_structs:
+            prefix.append(prefix[-1] + st["count"])
+
+        def _span(pos):
+            lo = bisect.bisect_left(positions_sorted, pos - dense_window)
+            hi = bisect.bisect_right(positions_sorted, pos + dense_window)
+            return lo, hi
+
+        for st in position_count_structs:
+            lo, hi = _span(st["position"])
+            st["dense_count"] = prefix[hi] - prefix[lo]
+
+        centre_order = sorted(
+            position_count_structs,
+            key=lambda x: (x["dense_count"], x["count"], -x["position"]),
+            reverse=True,
+        )
+
+        def _peak_iter():
+            for c_struct in centre_order:
+                if c_struct["selected"]:
+                    continue
+                lo, hi = _span(c_struct["position"])
+                cands = [
+                    position_count_structs[n]
+                    for n in range(lo, hi)
+                    if not position_count_structs[n]["selected"]
+                ]
+                best = max(
+                    cands,
+                    key=lambda x: (
+                        x["count"],
+                        -abs(x["position"] - c_struct["position"]),
+                        -x["position"],
+                    ),
+                )
+                best["selected"] = True
+                yield best
+
+        peak_source = _peak_iter()
+    else:
+        peak_source = agg_count_sorted_position_count_structs
+
     ## reset aggregated counts
-    for i_struct in agg_count_sorted_position_count_structs:
-        if i_struct["selected"]:
+    for i_struct in peak_source:
+        if i_struct["selected"] and dense_window <= 0:
             # already part of another defined peak
             continue
 
         i_struct["aggregated_count"] = i_struct["count"]  # reset
+        members = [i_struct["position"]]
         i = i_struct["index"]
 
         # look left in window
@@ -4459,6 +4857,7 @@ def aggregate_sites_within_window(
             if not j_struct["selected"]:
                 i_struct["aggregated_count"] += j_struct["count"]
                 j_struct["selected"] = True
+                members.append(j_struct["position"])
             j -= 1
 
         # look right in window
@@ -4474,10 +4873,46 @@ def aggregate_sites_within_window(
             if not k_struct["selected"]:
                 i_struct["aggregated_count"] += k_struct["count"]
                 k_struct["selected"] = True
+                members.append(k_struct["position"])
             k += 1
 
+        peaks.append([i_struct, members])
+
+    if nearest_peak and len(peaks) > 1:
+        # same peaks; each position goes to the nearest peak within the window
+        pick_order = {id(p[0]): n for n, p in enumerate(peaks)}
+        by_pos = sorted((p[0]["position"], pick_order[id(p[0])], p) for p in peaks)
+        peak_positions = [x[0] for x in by_pos]
+        for p in peaks:
+            p[0]["aggregated_count"] = 0
+            p[1] = []
+        for st in position_count_structs:
+            pos = st["position"]
+            idx = bisect.bisect_left(peak_positions, pos)
+            best = None
+            for cand in (idx - 1, idx, idx + 1):
+                if 0 <= cand < len(by_pos):
+                    ppos, order, peak = by_pos[cand]
+                    d = abs(ppos - pos)
+                    if d <= max_distance_between_aggregated_sites:
+                        key = (d, order)
+                        if best is None or key < best[0]:
+                            best = (key, peak)
+            if best is None:
+                continue  # claimed greedily by a peak beyond the window: impossible
+            peak = best[1]
+            peak[0]["aggregated_count"] += st["count"]
+            peak[1].append(pos)
+
+    peak_sites = list()
+    for i_struct, members in peaks:
         if i_struct["aggregated_count"] >= min_count_aggregated_site:
-            peak_sites.append([i_struct["position"], i_struct["aggregated_count"]])
+            if return_members:
+                peak_sites.append(
+                    [i_struct["position"], i_struct["aggregated_count"], sorted(members)]
+                )
+            else:
+                peak_sites.append([i_struct["position"], i_struct["aggregated_count"]])
 
     return peak_sites
 

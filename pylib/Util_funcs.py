@@ -760,6 +760,25 @@ def looks_internally_primed(
     )
 
 
+def downstream_A_count(contig_seq_str, three_prime_pos, strand, length=10):
+    """A's (T's on '-') in the `length` genomic bases immediately 3' of
+    `three_prime_pos` in transcript sense; same coordinate convention as
+    looks_internally_primed."""
+    if strand not in {"+", "-"}:
+        raise ValueError("Strand must be '+' or '-'")
+    if strand == "+":
+        start = three_prime_pos + 1
+        end = start + length - 1
+    else:
+        end = three_prime_pos - 1
+        start = end - length + 1
+    start = max(1, start)
+    end = min(end, len(contig_seq_str))
+    if end < start:
+        return 0
+    return contig_seq_str[start - 1 : end].upper().count("A" if strand == "+" else "T")
+
+
 def get_hash_code(input_string):
     hash_object = blake2s(digest_size=11)
     hash_object.update(input_string.encode("utf-8"))

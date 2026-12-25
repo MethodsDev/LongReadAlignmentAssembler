@@ -165,7 +165,8 @@ def main():
                "--cpu_budget", "1",
                "--min_mapping_quality", "0",
                "--min_mapping_quality_for_final_quant", "0",
-               "--HiFi", "--no_chunk", "--no_stream_reads", "--debug", *extra]
+               "--HiFi", "--no_chunk", "--no_stream_reads", "--debug",
+               "--region", f"{CONTIG}:1-{CONTIG_LEN}", *extra]
         proc = subprocess.run(cmd, cwd=rundir, capture_output=True, text=True)
         with open(os.path.join(rundir, "run.log"), "w") as fh:
             fh.write(proc.stdout + proc.stderr)
