@@ -8160,6 +8160,23 @@ def run_transcript_assembly(
     )
     frac_read_assignments = q.quantify(sg_all, all_transcripts, mp_all_counter)
 
+    # intron_cell_clusters_guarantee: flag cell-type specific introns on the draft reads;
+    # keep the draft assignments and the pre-filter models for the restore after filtering
+    ct_intron_flagged = None
+    ct_clusters = None
+    if LRAA_Globals.config.get("intron_cell_clusters_guarantee", False):
+        import SiteClusters
+        import CellTypeIntrons
+
+        ct_clusters = SiteClusters.get_barcode_clusters()
+        if ct_clusters:
+            ct_intron_flagged, ct_intron_mps = CellTypeIntrons.flag_cell_type_introns(
+                mp_all_counter, sg_all, ct_clusters, contig_acc, contig_strand
+            )
+            # copied: later quant rounds build their own dicts, but don't rely on it
+            ct_draft_frac = {tid: dict(v) for tid, v in frac_read_assignments.items()}
+            ct_prefilter_transcripts = list(all_transcripts)
+
     if INCLUDE_PRELIM_TRANSCRIPTS or LRAA_Globals.DEBUG:
 
         with open("__PRE-Tx-Filtering.transcripts.gtf", "at") as ofh:
@@ -8577,6 +8594,21 @@ def run_transcript_assembly(
                 )
             )
             return
+
+        ####################################################################
+        # intron_cell_clusters_guarantee: the best carrier of each cell-type specific
+        # intron comes back if a filter above removed it. Last, so no filter undoes it.
+        if ct_intron_flagged:
+            transcripts = CellTypeIntrons.restore_best_carriers(
+                transcripts,
+                ct_prefilter_transcripts,
+                ct_intron_flagged,
+                ct_intron_mps,
+                ct_draft_frac,
+                ct_clusters,
+                contig_acc,
+                contig_strand,
+            )
 
     if LRAA_Globals.DEBUG:
         report_transcript_paths_in_graph(

@@ -189,6 +189,16 @@ class Transcript(GenomeFeature):
                 self._meta = dict()
             self._meta["isoform_cluster_kept"] = ",".join(clusters)
 
+    def record_cell_type_intron(self, intron, clusters):
+        """Name in the GTF the cell-type specific intron (and its enriched clusters) this
+        model was kept for (intron_cell_clusters_guarantee; attribute
+        cell_type_intron_kept "lend-rend:clusters", ';'-joined when several)."""
+        if self._meta is None:
+            self._meta = dict()
+        tag = "{}-{}:{}".format(intron[0], intron[1], ",".join(clusters))
+        prev = self._meta.get("cell_type_intron_kept")
+        self._meta["cell_type_intron_kept"] = tag if not prev else prev + ";" + tag
+
     def move_terminal_coords(self, new_lend, new_rend):
         """Move the model's outer ends (first exon's lend, last exon's rend), keeping
         its introns. combined_graph_fixed_sites: an SE model's flagged end onto the ME

@@ -571,6 +571,26 @@ config = {
     # effective sample size) >= the pooled minimum (min_isoform_fraction /
     # min_frac_gene_unique_reads). Named in the GTF as isoform_cluster_kept.
     "isoform_cell_clusters_reprieve": False,
+    # Cell-type specific introns (with site_cell_clusters_tsv; CellTypeIntrons.py): after
+    # the draft quant, an intron is flagged when some cell cluster uses it much more than
+    # the remaining cells, as a PSI against the introns sharing its donor or acceptor:
+    # >= intron_cell_clusters_min_reads reads from >= intron_cell_clusters_min_cells
+    # cells in that cluster, PSI higher by >= intron_cell_clusters_min_dpsi, and Wilson
+    # bounds (z = site_cell_clusters_min_confidence_z) that separate (cluster lower >
+    # rest upper). After the isoform filters, the best pre-filter model carrying a
+    # flagged intron is put back when the kept models leave its reads from the enriched
+    # clusters unexplained (no kept model compatible): >= intron_cell_clusters_min_
+    # carrier_reads such reads, and >= intron_cell_clusters_min_unexplained_frac of the
+    # intron's reads from those clusters. Best = compatible with >= that many of them,
+    # full length (TSS and PolyA) first, then the most such reads, then all reads.
+    # Restored models are tagged cell_type_intron_kept.
+    # The eval log (site_cell_clusters_eval_log) writes INTRON_CLUSTER_EVAL lines.
+    "intron_cell_clusters_guarantee": False,
+    "intron_cell_clusters_min_reads": 5,
+    "intron_cell_clusters_min_cells": 5,
+    "intron_cell_clusters_min_dpsi": 0.2,
+    "intron_cell_clusters_min_carrier_reads": 3,
+    "intron_cell_clusters_min_unexplained_frac": 0.25,
     "isoform_cell_clusters_min_reads": 5,
     "isoform_cell_clusters_min_cells": 5,
     "isoform_cell_clusters_min_enrichment": 2.0,
