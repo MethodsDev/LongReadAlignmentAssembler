@@ -153,6 +153,63 @@ def test_SE_only_site_ends_unspliced_paths_only():
     assert list(mono_model.get_coords()) == [300, 350]  # snapped onto its site
 
 
+def test_SE_polyA_endorsed_when_unspliced_reads_are_3prime_fragments_of_a_spliced_model():
+    """An SE-only PolyA site that a spliced model ends at, with the unspliced model
+    ending there inside that model's terminal exon, may end spliced paths too."""
+    assert LRAA_Globals.config["combined_graph_SE_polyA_endorse_spliced"] is True
+    sg = _me_graph()
+    me_model = Transcript("c", [[100, 200], [300, 352]], "+")
+    se = Transcript("c", [[310, 350]], "+")
+    added = {"TSS": [], "POLYA": [PolyAsite("c", 350, 350, "+", 12)]}
+    before = sg.site_snapshot()
+    sg.layer_in_models([me_model, se], added)
+    se_pa = _node_at(sg, PolyAsite, 350)
+    assert se_pa.get_id() not in sg._SE_only_site_ids
+    assert se_pa.get_id() in sg._SE_site_endorsed_ids
+    # the ME graph's own sites are unchanged
+    me_after = {s for s in sg.site_snapshot()
+                if s[3] not in sg._SE_only_site_ids | sg._SE_site_endorsed_ids}
+    assert me_after == before
+    lraa = LRAA(sg)
+    spliced = lraa._map_read_to_graph([[100, 200], [300, 350]])
+    assert spliced[-1] == se_pa.get_id()
+    mono = lraa._map_read_to_graph([[310, 350]])
+    assert se_pa.get_id() in mono
+    # the spliced model itself, ending 2 bp past the site, now ends flagged on it
+    m2 = Transcript("c", [[100, 200], [300, 352]], "+")
+    assert lraa.assign_transcripts_paths_in_graph([m2]) == [m2]
+    assert m2.has_TSS() and m2.has_PolyA()
+
+
+def test_SE_polyA_not_endorsed_without_a_matching_spliced_end_or_fragment():
+    # the spliced model ends 60 bp away: not its site
+    sg = _me_graph()
+    sg.layer_in_models(
+        [Transcript("c", [[100, 200], [300, 400]], "+"), Transcript("c", [[340, 340 + 0]], "+")],
+        {"TSS": [], "POLYA": [PolyAsite("c", 340, 340, "+", 12)]},
+    )
+    assert _node_at(sg, PolyAsite, 340).get_id() in sg._SE_only_site_ids
+    assert sg._SE_site_endorsed_ids == set()
+    # the unspliced model reaches upstream of the spliced model's terminal exon
+    sg = _me_graph()
+    sg.layer_in_models(
+        [Transcript("c", [[100, 200], [300, 352]], "+"), Transcript("c", [[150, 350]], "+")],
+        {"TSS": [], "POLYA": [PolyAsite("c", 350, 350, "+", 12)]},
+    )
+    assert _node_at(sg, PolyAsite, 350).get_id() in sg._SE_only_site_ids
+    # switched off
+    sg = _me_graph()
+    LRAA_Globals.config["combined_graph_SE_polyA_endorse_spliced"] = False
+    try:
+        sg.layer_in_models(
+            [Transcript("c", [[100, 200], [300, 352]], "+"), Transcript("c", [[310, 350]], "+")],
+            {"TSS": [], "POLYA": [PolyAsite("c", 350, 350, "+", 12)]},
+        )
+    finally:
+        LRAA_Globals.config["combined_graph_SE_polyA_endorse_spliced"] = True
+    assert _node_at(sg, PolyAsite, 350).get_id() in sg._SE_only_site_ids
+
+
 def test_SE_end_absorbed_into_ME_site_adds_no_site():
     """The driver's absorb rule: the SE model's TSS 10 bp from the ME TSS moves onto it;
     no SE TSS is added; the model then ends flagged on the ME site."""

@@ -404,6 +404,17 @@ config = {
     # A site from the SE pass alone ends unspliced paths only. All reads are then
     # assigned paths in that graph. Takes precedence over combined_graph_fixed_sites.
     "combined_graph_reuse_ME_graph": False,
+    # With combined_graph_reuse_ME_graph: an SE-only PolyA site may also end spliced
+    # paths when a spliced model ends within max_dist_between_alt_polyA_sites / 2 of it
+    # and an unspliced model ending there lies inside that model's terminal exon (the
+    # unspliced reads are its 3' fragments). Many real polyA sites are reached almost
+    # only by unspliced reads, too few spliced reads to make an ME site.
+    "combined_graph_SE_polyA_endorse_spliced": True,
+    # With combined_graph_reuse_ME_graph: the ME pass's TSS and PolyA sites also count
+    # the ends of unspliced reads lying within the exon coverage of spliced reads (up to
+    # half the site window may overhang at each end); they add ends only, no coverage or
+    # introns. Unspliced 3' fragments are most of the read ends at many real sites.
+    "ME_graph_sites_count_compatible_unspliced_reads": True,
     # With combined_graph_reuse_ME_graph: also give exon nodes to the parts of the SE
     # graph's exon segments the reused graph does not cover (no sites, no fracturing),
     # so unspliced reads there are assigned paths instead of none or a spacer.

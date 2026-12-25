@@ -115,6 +115,9 @@ class Splice_graph:
         # pass only (layer_in_models). A spliced path never ends on one of them
         # (LRAA._map_read_to_graph). Empty in every other graph.
         self._SE_only_site_ids = set()
+        # combined_graph_reuse_ME_graph: SE-pass PolyA sites a spliced model may end on
+        # after all (endorsed in layer_in_models; never in _SE_only_site_ids)
+        self._SE_site_endorsed_ids = set()
 
         return
 
@@ -886,22 +889,10 @@ class Splice_graph:
             except Exception:
                 return None
 
-        for pretty_alignment in pretty_alignments:
-
-            read_name = pretty_alignment.get_read_name()
+        def _capture_site_ends(pretty_alignment, read_name, read_weight):
+            """Count the read's TSS and PolyA ends (and their cluster / cap tallies)."""
+            nonlocal n_site_reads_barcoded, n_site_reads_clustered
             align_lend, align_rend = pretty_alignment.get_alignment_span()
-
-            # Reads reaching the splice graph may have been thinned by coverage
-            # normalization, which accepts a read with a probability that follows
-            # local depth. Counting each surviving read as one would then measure
-            # the sampling rate as much as the evidence, and every support
-            # comparison here is between features whose reads sat at different
-            # depths. The normalizer records 1/p, so summing weights estimates
-            # what an unnormalized bam would have shown. Absent the tag -- an
-            # unnormalized bam, or a read written before this was recorded -- the
-            # weight is 1 and counting is unchanged.
-            read_weight = pretty_alignment.get_normalization_weight()
-
             read_cluster = None
             if site_clusters is not None:
                 read_barcode = SiteClusters.barcode_of_read_name(read_name)
@@ -986,6 +977,24 @@ class Splice_graph:
                         file=POLYA_reads_ofh,
                     )
 
+        for pretty_alignment in pretty_alignments:
+
+            read_name = pretty_alignment.get_read_name()
+            align_lend, align_rend = pretty_alignment.get_alignment_span()
+
+            # Reads reaching the splice graph may have been thinned by coverage
+            # normalization, which accepts a read with a probability that follows
+            # local depth. Counting each surviving read as one would then measure
+            # the sampling rate as much as the evidence, and every support
+            # comparison here is between features whose reads sat at different
+            # depths. The normalizer records 1/p, so summing weights estimates
+            # what an unnormalized bam would have shown. Absent the tag -- an
+            # unnormalized bam, or a read written before this was recorded -- the
+            # weight is 1 and counting is unchanged.
+            read_weight = pretty_alignment.get_normalization_weight()
+
+            _capture_site_ends(pretty_alignment, read_name, read_weight)
+
             alignment_segments = pretty_alignment.get_pretty_alignment_segments()
             # print("Pretty alignment segments: " + str(alignment_segments))
             logger.log(LRAA_Globals.TRACE, 
@@ -1050,6 +1059,64 @@ class Splice_graph:
                         f"[{contig_acc}{contig_strand}] [sg-populate] {processed}/{total} ({frac*100:.2f}%) bases+=~{total_bases_added} intron_candidates={len(intron_counter)} rate={rate:.2f}/s{mem_txt}"
                     )
                     last_log = now
+
+        # combined_graph_reuse_ME_graph: the ME graph's TSS and PolyA sites also count the
+        # ends of unspliced reads that lie within the exons spliced reads cover (they are
+        # fragments of the spliced isoforms: many real ends are reached almost only by
+        # them). They add ends only: no coverage, no introns. Reads crossing uncovered
+        # (intronic) sequence are left to the SE pass.
+        if (
+            restrict_splice_type == "ME"
+            and not quant_mode
+            and LRAA_Globals.config.get("combined_graph_reuse_ME_graph", False)
+            and LRAA_Globals.config.get("ME_graph_sites_count_compatible_unspliced_reads", True)
+        ):
+            overhang = max(
+                LRAA_Globals.config["max_dist_between_alt_TSS_sites"],
+                LRAA_Globals.config["max_dist_between_alt_polyA_sites"],
+            ) // 2
+            # runs of bases with spliced-read coverage: run_starts[k]..run_ends[k]
+            import numpy as np
+
+            covered = np.asarray(self._contig_base_cov) > 0
+            edges = np.diff(np.concatenate(([0], covered.view(np.int8), [0])))
+            run_starts = np.flatnonzero(edges == 1).tolist()
+            run_ends = (np.flatnonzero(edges == -1) - 1).tolist()
+            del covered, edges
+            n_unspliced = n_unspliced_used = 0
+            unspliced_alignments = pretty_alignment_manager.retrieve_pretty_alignments(
+                contig_acc,
+                contig_strand,
+                self._contig_seq_str,
+                bam_filename,
+                region_lend=self._region_lend,
+                region_rend=self._region_rend,
+                use_cache=False,
+                try_correct_alignments=False,
+                per_id_QC_raise_error=True,
+                restrict_splice_type="SE",
+                SE_read_encapsulation_mask=None,
+            )
+            for pretty_alignment in unspliced_alignments:
+                n_unspliced += 1
+                lend, rend = pretty_alignment.get_alignment_span()
+                lo, hi = lend + overhang, min(rend - overhang, self._contig_seq_len)
+                if lo > hi:
+                    lo = hi = (lend + rend) // 2
+                k = bisect.bisect_right(run_starts, lo) - 1
+                if k < 0 or hi > run_ends[k]:
+                    continue
+                n_unspliced_used += 1
+                _capture_site_ends(
+                    pretty_alignment,
+                    pretty_alignment.get_read_name(),
+                    pretty_alignment.get_normalization_weight(),
+                )
+            logger.info(
+                "[%s%s] ME graph sites: %d of %d unspliced reads lie within spliced-read "
+                "exon coverage; their ends count toward TSS/PolyA sites",
+                contig_acc, contig_strand, n_unspliced_used, n_unspliced,
+            )
 
         try:
             logger.info(
@@ -1268,6 +1335,59 @@ class Splice_graph:
                 )
         return out
 
+    def _endorse_SE_polyA_sites_for_spliced(self, transcripts):
+        """combined_graph_reuse_ME_graph: an SE-only PolyA site is endorsed for spliced
+        paths (moved from _SE_only_site_ids to _SE_site_endorsed_ids) when
+
+        - a spliced model's 3' end lies within max_dist_between_alt_polyA_sites / 2 of
+          the site, and
+        - an unspliced (non-reference) model whose 3' end lies within that distance of
+          the site sits inside that spliced model's terminal exon (extended to the
+          site): the unspliced reads ending there are 3' fragments of the spliced model.
+
+        Returns the number of sites endorsed."""
+        strand = self._contig_strand
+        half = LRAA_Globals.config["max_dist_between_alt_polyA_sites"] // 2
+        plus = strand == "+"
+
+        def end3(t):
+            lend, rend = t.get_coords()
+            return rend if plus else lend
+
+        spliced, unspliced = [], []
+        for t in transcripts:
+            if t.get_strand() != strand:
+                continue
+            if t.has_introns():
+                segs = sorted(t.get_exon_segments())
+                spliced.append((end3(t), segs[-1] if plus else segs[0]))
+            elif not t.is_reference_annotation_model():
+                unspliced.append((end3(t),) + tuple(t.get_coords()))
+
+        n = 0
+        for obj in self._PolyA_objs:
+            oid = obj.get_id()
+            if oid not in self._SE_only_site_ids:
+                continue
+            pos = obj.get_coords()[0]
+            frags = [u for u in unspliced if abs(u[0] - pos) <= half]
+            if not frags:
+                continue
+            ok = False
+            for e, (tl, tr) in spliced:
+                if abs(e - pos) > half:
+                    continue
+                lo = tl if plus else min(tl, pos) - half
+                hi = max(tr, pos) + half if plus else tr
+                if any(lo <= ul and ur <= hi for _, ul, ur in frags):
+                    ok = True
+                    break
+            if ok:
+                self._SE_only_site_ids.discard(oid)
+                self._SE_site_endorsed_ids.add(oid)
+                n += 1
+        return n
+
     def layer_in_models(self, transcripts, added_sites=None, fill_spans=None):
         """combined_graph_reuse_ME_graph: layer models (SE models, reference
         transcripts) into this finished graph in place, as the combined-graph build
@@ -1446,6 +1566,15 @@ class Splice_graph:
                 self._SE_only_site_ids.add(obj.get_id())
                 stats[f"{kind}_SE_sites_added"] += 1
 
+        # SE-only PolyA sites that are a spliced model's 3' end: the unspliced reads
+        # ending there are 3' fragments of that model, so the spliced model may end on
+        # the site too (the site is still the SE pass's, with its read support and
+        # verdict; no new spliced structure or end is made).
+        if LRAA_Globals.config.get("combined_graph_SE_polyA_endorse_spliced", True):
+            n = self._endorse_SE_polyA_sites_for_spliced(transcripts)
+            if n:
+                stats["POLYA_SE_sites_endorsed_for_spliced"] += n
+
         # the graph now stands for all reads
         self._reused_ME_graph = True
         self._restrict_splice_type = None
@@ -1465,7 +1594,8 @@ class Splice_graph:
                         str(node._lend), str(node._rend),
                         ",".join(p.get_id() for p in sg.predecessors(node)),
                         ",".join(q.get_id() for q in sg.successors(node)),
-                        "SE_only" if node.get_id() in self._SE_only_site_ids else "",
+                        "SE_only" if node.get_id() in self._SE_only_site_ids
+                        else ("SE_endorsed" if node.get_id() in self._SE_site_endorsed_ids else ""),
                     ]) + "\n")
 
         logger.info(

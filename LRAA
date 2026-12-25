@@ -7995,6 +7995,7 @@ def run_transcript_assembly(
         ME_sites_after = {
             s for s in sg_reused.site_snapshot()
             if s[3] not in sg_reused._SE_only_site_ids
+            and s[3] not in sg_reused._SE_site_endorsed_ids
         }
         if ME_sites_after != ME_sites_before:
             raise RuntimeError(
