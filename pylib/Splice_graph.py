@@ -889,7 +889,9 @@ class Splice_graph:
             except Exception:
                 return None
 
-        def _capture_site_ends(pretty_alignment, read_name, read_weight):
+        def _capture_site_ends(
+            pretty_alignment, read_name, read_weight, count_TSS=True, count_polyA=True
+        ):
             """Count the read's TSS and PolyA ends (and their cluster / cap tallies)."""
             nonlocal n_site_reads_barcoded, n_site_reads_clustered
             align_lend, align_rend = pretty_alignment.get_alignment_span()
@@ -921,7 +923,10 @@ class Splice_graph:
             ######################
             ## Capture TSS support
 
-            if TSS_pos_soft_clipping <= LRAA_Globals.config["max_soft_clip_at_TSS"]:
+            if (
+                count_TSS
+                and TSS_pos_soft_clipping <= LRAA_Globals.config["max_soft_clip_at_TSS"]
+            ):
                 TSS_position_counter[TSS_pos] += read_weight
                 if read_cluster is not None:
                     v = TSS_cluster_counter[read_cluster][TSS_pos]
@@ -954,7 +959,11 @@ class Splice_graph:
             ########################
             ## Capture PolyA support
 
-            if polyA_pos_soft_clipping <= LRAA_Globals.config["max_soft_clip_at_PolyA"]:
+            if (
+                count_polyA
+                and polyA_pos_soft_clipping
+                <= LRAA_Globals.config["max_soft_clip_at_PolyA"]
+            ):
                 polyA_position_counter[polyA_pos] += read_weight
                 if read_cluster is not None:
                     v = polyA_cluster_counter[read_cluster][polyA_pos]
@@ -1065,6 +1074,12 @@ class Splice_graph:
         # fragments of the spliced isoforms: many real ends are reached almost only by
         # them). They add ends only: no coverage, no introns. Reads crossing uncovered
         # (intronic) sequence are left to the SE pass.
+        # With ME_graph_unspliced_ends_require_spliced_end, an unspliced read's end counts
+        # only where at least one spliced read also ends within half the site window: the
+        # unspliced reads add support to a spliced-read end, but cannot create a site
+        # alone (unspliced-only ends were often A-rich internal priming, 2026-12-25).
+        # ME_graph_sites_count_unspliced_TSS = False keeps their 5' ends out entirely
+        # (5' ends of unspliced reads in 3' data are mostly truncations).
         if (
             restrict_splice_type == "ME"
             and not quant_mode
@@ -1083,6 +1098,21 @@ class Splice_graph:
             run_starts = np.flatnonzero(edges == 1).tolist()
             run_ends = (np.flatnonzero(edges == -1) - 1).tolist()
             del covered, edges
+            require_spliced = LRAA_Globals.config.get(
+                "ME_graph_unspliced_ends_require_spliced_end", True
+            )
+            use_TSS = LRAA_Globals.config.get("ME_graph_sites_count_unspliced_TSS", True)
+            # spliced-read ends recorded so far (the main loop saw spliced reads only)
+            spliced_TSS = sorted(p for p, w in TSS_position_counter.items() if w > 0)
+            spliced_polyA = sorted(p for p, w in polyA_position_counter.items() if w > 0)
+            TSS_d = LRAA_Globals.config["max_dist_between_alt_TSS_sites"] // 2
+            polyA_d = LRAA_Globals.config["max_dist_between_alt_polyA_sites"] // 2
+
+            def _has_spliced_end(sorted_pos, pos, d):
+                i = bisect.bisect_left(sorted_pos, pos - d)
+                return i < len(sorted_pos) and sorted_pos[i] <= pos + d
+
+            n_TSS_counted = n_polyA_counted = 0
             n_unspliced = n_unspliced_used = 0
             unspliced_alignments = pretty_alignment_manager.retrieve_pretty_alignments(
                 contig_acc,
@@ -1107,15 +1137,29 @@ class Splice_graph:
                 if k < 0 or hi > run_ends[k]:
                     continue
                 n_unspliced_used += 1
+                TSS_pos, polyA_pos = (lend, rend) if contig_strand == "+" else (rend, lend)
+                count_TSS = use_TSS and (
+                    not require_spliced or _has_spliced_end(spliced_TSS, TSS_pos, TSS_d)
+                )
+                count_polyA = not require_spliced or _has_spliced_end(
+                    spliced_polyA, polyA_pos, polyA_d
+                )
+                if not (count_TSS or count_polyA):
+                    continue
+                n_TSS_counted += count_TSS
+                n_polyA_counted += count_polyA
                 _capture_site_ends(
                     pretty_alignment,
                     pretty_alignment.get_read_name(),
                     pretty_alignment.get_normalization_weight(),
+                    count_TSS=count_TSS,
+                    count_polyA=count_polyA,
                 )
             logger.info(
                 "[%s%s] ME graph sites: %d of %d unspliced reads lie within spliced-read "
-                "exon coverage; their ends count toward TSS/PolyA sites",
+                "exon coverage; %d TSS and %d PolyA ends counted (require spliced end: %s)",
                 contig_acc, contig_strand, n_unspliced_used, n_unspliced,
+                n_TSS_counted, n_polyA_counted, require_spliced,
             )
 
         try:

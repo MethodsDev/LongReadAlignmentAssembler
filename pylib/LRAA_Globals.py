@@ -415,6 +415,12 @@ config = {
     # half the site window may overhang at each end); they add ends only, no coverage or
     # introns. Unspliced 3' fragments are most of the read ends at many real sites.
     "ME_graph_sites_count_compatible_unspliced_reads": True,
+    # With the key above: an unspliced read's end counts only where a spliced read also
+    # ends within half the site window (adds support, never creates a site alone).
+    "ME_graph_unspliced_ends_require_spliced_end": True,
+    # With the key above: whether unspliced reads' 5' ends count toward TSS sites (on for
+    # 5'-end protocols; 3' data may turn it off).
+    "ME_graph_sites_count_unspliced_TSS": True,
     # With combined_graph_reuse_ME_graph: also give exon nodes to the parts of the SE
     # graph's exon segments the reused graph does not cover (no sites, no fracturing),
     # so unspliced reads there are assigned paths instead of none or a spacer.
