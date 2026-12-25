@@ -171,6 +171,38 @@ class Transcript(GenomeFeature):
         """
         return dict(self._meta) if self._meta is not None else {}
 
+    def record_cluster_kept_site(self, site_obj, kind):
+        """Name in the GTF the cell clusters that kept this model's TSS or PolyA site
+        (cell-type aware site pruning; attribute TSS_cluster_kept / PolyA_cluster_kept)."""
+        clusters = getattr(site_obj, "cluster_kept", None)
+        if clusters:
+            if self._meta is None:
+                self._meta = dict()
+            self._meta[f"{kind}_cluster_kept"] = ",".join(clusters)
+
+    def record_cluster_kept_isoform(self, clusters):
+        """Name in the GTF the cell clusters whose reads kept this model through the
+        isoform-fraction filter (isoform_cell_clusters_reprieve; attribute
+        isoform_cluster_kept)."""
+        if clusters:
+            if self._meta is None:
+                self._meta = dict()
+            self._meta["isoform_cluster_kept"] = ",".join(clusters)
+
+    def move_terminal_coords(self, new_lend, new_rend):
+        """Move the model's outer ends (first exon's lend, last exon's rend), keeping
+        its introns. combined_graph_fixed_sites: an SE model's flagged end onto the ME
+        site it is absorbed into. Clears the graph path, which belongs to the graph the
+        model came from."""
+        segs = [list(x) for x in self._exon_segments]
+        segs[0][0] = new_lend
+        segs[-1][1] = new_rend
+        assert all(a <= b for a, b in segs), "moved ends cross: {}".format(segs)
+        as_tuple = isinstance(self._exon_segments[0], tuple)
+        self._exon_segments = [tuple(x) if as_tuple else x for x in segs]
+        self._lend, self._rend = new_lend, new_rend
+        self._cdna_len = sum(b - a + 1 for a, b in segs)
+
     def get_num_exon_segments(self):
         return len(self._exon_segments)
 
@@ -743,8 +775,26 @@ class Transcript(GenomeFeature):
         # getattr: transcripts unpickled from before this attribute existed
         return getattr(self, "_intron_read_support", None)
 
+    def get_assembly_read_support(self):
+        """Read weight the assembly built this model from (kept through lighten()),
+        or None if it was never recorded."""
+        if getattr(self, "_assembly_read_support", None) is not None:
+            return self._assembly_read_support
+        if self.multipaths_evidence_assigned:
+            return sum(mp.get_read_weight() for mp in self.multipaths_evidence_assigned)
+        return None
+
     def lighten(self):
         # lighten transcript by removing nonessential memory allocs
+        # keep the assembly read support (read weight of the multipaths this model was
+        # built from) as a number: min_SE_to_overlapping_ME_support_ratio reads it
+        if (
+            LRAA_Globals.config.get("min_SE_to_overlapping_ME_support_ratio", 0)
+            and getattr(self, "_assembly_read_support", None) is None
+        ):
+            self._assembly_read_support = sum(
+                mp.get_read_weight() for mp in self.multipaths_evidence_assigned
+            )
         self._scored_path_obj = None
         self._multipath = None
         self.init_quant_info()

@@ -5,6 +5,7 @@ VERSION = "v0.99.0-dev"
 LRAA_VERSION_COMMENT = f"# LRAA version {VERSION}"
 
 import sys, os, re
+import bisect
 import textwrap
 import pysam
 import argparse
@@ -413,6 +414,14 @@ def _load_config_update_file(cfg_file):
     return user_cfg
 
 
+def _debug_log_level():
+    """Log level under --debug, from config debug_log_level (DEBUG or TRACE)."""
+    name = str(LRAA_Globals.config.get("debug_log_level", "DEBUG")).upper()
+    if name not in ("DEBUG", "TRACE"):
+        raise ValueError(f"debug_log_level must be DEBUG or TRACE, not {name!r}")
+    return LRAA_Globals.TRACE if name == "TRACE" else logging.DEBUG
+
+
 def _apply_config_update_file(config, args):
     """Apply --config_update last, so a user's explicit file beats every preset."""
 
@@ -427,6 +436,25 @@ def _apply_config_update_file(config, args):
     )
     if skipped_keys:
         logger.info(f"--config_update skipped {len(skipped_keys)} unknown keys")
+    _resolve_site_cell_clusters(config)
+
+
+def _resolve_site_cell_clusters(config):
+    """site_cell_clusters_tsv: absolute path (chunk workers run elsewhere), must exist;
+    its content digest goes into the splice-graph cache key."""
+    path = config.get("site_cell_clusters_tsv")
+    if not path:
+        config["site_cell_clusters_digest"] = None
+        return
+    path = os.path.abspath(path)
+    if not os.path.isfile(path):
+        raise SystemExit(f"Error, site_cell_clusters_tsv not found: {path}")
+    config["site_cell_clusters_tsv"] = path
+    import hashlib
+
+    with open(path, "rb") as fh:
+        config["site_cell_clusters_digest"] = hashlib.sha256(fh.read()).hexdigest()[:16]
+    logger.info(f"cell-type aware TSS/PolyA site pruning from {path}")
 
 
 def _declared_parser_defaults(parser):
@@ -1312,7 +1340,7 @@ def main():
         "-d",
         action="store_true",
         default=False,
-        help="debug mode, more verbose",
+        help="debug mode, more verbose; needs --region (it writes very large logs and per-site files)",
     )
 
     debug_group.add_argument(
@@ -2549,6 +2577,18 @@ def main():
     # chunked run as much as an unchunked one -- a chunked run that was going to
     # die on a bad --polyA_signal_window now dies before partitioning rather than
     # inside a worker an hour later.
+    # --region names one small window: run it whole. The chunk planner partitions
+    # whole contigs and never read --region, so a chunked --region run processed the
+    # entire contig and wrote models outside the window.
+    # --debug logs every read and site decision: on a whole genome that is enough text
+    # to fill a disk. It is for tracing one locus.
+    if args.debug and not args.region:
+        sys.exit("Error, --debug needs --region: debug output for a whole genome can fill a disk")
+
+    if args.chunk and args.region and not os.environ.get(ChunkedRun.WORKER_ENV):
+        logger.info("--region given: running unchunked (as --no_chunk)")
+        args.chunk = False
+
     if args.chunk:
         args.explicit_config_overrides = _collect_explicit_config_overrides(
             args, parser, LRAA_Globals.config
@@ -2565,10 +2605,11 @@ def main():
 
     if args.debug:
         root_logger = logging.getLogger()
-        root_logger.setLevel(logging.DEBUG)
-        # Also update all handlers to DEBUG level
+        debug_level = _debug_log_level()
+        root_logger.setLevel(debug_level)
+        # Also update all handlers to the debug level
         for handler in root_logger.handlers:
-            handler.setLevel(logging.DEBUG)
+            handler.setLevel(debug_level)
         LRAA_Globals.DEBUG = True
 
     # --verbose: force console logging even when running multiple workers
@@ -2680,6 +2721,10 @@ def main():
     _require_no_thinning_weights(bam_filename)
     bam_file_for_quant = bam_filename
     bam_file_for_sg = None
+    # cell-type aware site pruning counts reads and cells at sites from the full bam
+    import SiteClusters
+
+    SiteClusters.set_full_bam(bam_filename)
 
     if bam_for_sg_cli:
         if not os.path.exists(bam_for_sg_cli):
@@ -3000,6 +3045,15 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     "max_untemplated_G_at_TSS",
     "min_proximal_untemplated_G_at_TSS",
     "min_TSS_iso_fraction",
+    # cell-type aware site pruning: the cluster table (its path, plus a digest of its
+    # content set by _apply_config_update_file) and the site grouping
+    "site_cell_clusters_tsv",
+    "site_cell_clusters_digest",
+    "site_cell_clusters_min_confidence_z",
+    "site_cell_clusters_min_cells",
+    "site_cell_clusters_rescue_PolyA",
+    "site_cell_clusters_PolyA_max_downstream_A",
+    "site_grouping_nearest_peak",
     "TSS_window_read_enrich_len",
     "TSS_window_read_enrich_factor",
     "infer_PolyA",
@@ -5458,9 +5512,9 @@ def _contig_job_runner(job):
     # INFO-level basicConfig, not the parent's --debug level; fork inherits it.
     if LRAA_Globals.DEBUG:
         _root_logger = logging.getLogger()
-        _root_logger.setLevel(logging.DEBUG)
+        _root_logger.setLevel(_debug_log_level())
         for _h in _root_logger.handlers:
-            _h.setLevel(logging.DEBUG)
+            _h.setLevel(_debug_log_level())
     try:
         LRAA_Globals.config["no_cleanup"] = bool(job.get("NO_CLEANUP", False))
     except Exception:
@@ -7800,6 +7854,10 @@ def run_transcript_assembly(
         if len(ME_input_transcripts) == 0:
             ME_input_transcripts = None
 
+    # combined_graph_fixed_sites: each pass's kept sites
+    ME_sites = dict()
+    SE_sites = dict()
+
     ME_transcripts = None
     if not SE_only:  # build ME unless explicitly restricted to SE
         ME_transcripts = build_ME_transcripts(
@@ -7810,6 +7868,7 @@ def run_transcript_assembly(
             restrict_region_lend,
             restrict_region_rend,
             ME_input_transcripts,
+            site_sink=ME_sites,
         )
 
     ##
@@ -7836,6 +7895,57 @@ def run_transcript_assembly(
             restrict_region_rend,
             SE_input_transcripts,
             SE_read_encapsulation_mask=ME_transcripts,
+            site_sink=SE_sites,
+        )
+
+    min_SE_ratio = LRAA_Globals.config.get("min_SE_to_overlapping_ME_support_ratio", 0)
+    if min_SE_ratio and SE_transcripts and ME_transcripts:
+        SE_transcripts = _filter_SE_by_overlapping_ME_support(
+            SE_transcripts, ME_transcripts, SE_input_transcripts, min_SE_ratio,
+            contig_acc, contig_strand,
+        ) or None
+
+    fixed_sites = None
+    # combined_graph_reuse_ME_graph: the ME graph, kept, becomes the combined graph
+    sg_reused = ME_sites.pop("graph", None)
+    SE_exon_segments = SE_sites.pop("exon_segments", None)
+    if (
+        LRAA_Globals.DEBUG
+        and ME_sites
+        and LRAA_Globals.config.get("combined_graph_reuse_ME_graph", False)
+    ):
+        # the ME graph's kept sites, for comparing where final models end
+        with open("__ME_graph_sites.tsv", "at") as ofh:
+            for kind in ("TSS", "POLYA"):
+                for s in ME_sites.get(kind) or []:
+                    ofh.write(f"{contig_acc}\t{contig_strand}\t{kind}\t{s.get_coords()[0]}\n")
+    added_SE_sites = None
+    if sg_reused is not None:
+        # the absorb rule moves SE model ends onto ME sites; the sites to add are the
+        # SE pass's that are left
+        # (the site nodes the ME graph holds: a kept site with no exon to sit on
+        # never became one)
+        ME_graph_sites = {
+            "TSS": [n for n in sg_reused._splice_graph if type(n).__name__ == "TSS"],
+            "POLYA": [n for n in sg_reused._splice_graph if type(n).__name__ == "PolyAsite"],
+        }
+        combined = _combine_ME_SE_sites(
+            contig_acc, contig_strand, ME_graph_sites, SE_sites, SE_transcripts
+        )
+        ME_ids = {
+            id(s) for kind in ("TSS", "POLYA") for s in ME_graph_sites[kind]
+        }
+        added_SE_sites = {
+            kind: [s for s in combined.get(kind, []) if id(s) not in ME_ids]
+            for kind in ("TSS", "POLYA")
+        }
+    elif (
+        LRAA_Globals.config.get("combined_graph_fixed_sites", False)
+        or LRAA_Globals.config.get("combined_graph_reuse_ME_graph", False)
+    ) and (ME_sites or SE_sites):
+        # (reuse_ME_graph with no ME graph to reuse: the SE sites taken as given)
+        fixed_sites = _combine_ME_SE_sites(
+            contig_acc, contig_strand, ME_sites, SE_sites, SE_transcripts
         )
 
     ##############################
@@ -7871,7 +7981,30 @@ def run_transcript_assembly(
     sg_all = None
     cache_key = None
     cache_signature = None
-    if splice_graph_cache_dir and transcripts_incl_in_graph:
+    # combined_graph_fixed_sites: the cache key does not cover the given sites
+    # combined_graph_reuse_ME_graph: no graph is built here, so none is cached
+    if sg_reused is not None:
+        logger.info(
+            f"\n// -reusing the ME splice graph for {contig_acc} {contig_strand}; "
+            "layering in SE and reference models"
+        )
+        ME_sites_before = sg_reused.site_snapshot()
+        sg_reused.layer_in_models(
+            transcripts_incl_in_graph, added_SE_sites, fill_spans=SE_exon_segments
+        )
+        ME_sites_after = {
+            s for s in sg_reused.site_snapshot()
+            if s[3] not in sg_reused._SE_only_site_ids
+        }
+        if ME_sites_after != ME_sites_before:
+            raise RuntimeError(
+                "combined_graph_reuse_ME_graph: layering models in changed the ME "
+                f"graph's sites on {contig_acc}{contig_strand}: lost "
+                f"{sorted(ME_sites_before - ME_sites_after)[:5]}, gained "
+                f"{sorted(ME_sites_after - ME_sites_before)[:5]}"
+            )
+        sg_all = sg_reused
+    elif splice_graph_cache_dir and transcripts_incl_in_graph and fixed_sites is None:
         cache_key, cache_signature = _compute_splice_graph_cache_entry(
             contig_acc,
             contig_strand,
@@ -7902,6 +8035,7 @@ def run_transcript_assembly(
             reference_transcripts=reference_transcripts_incl_in_graph,
             quant_mode=False,
             restrict_splice_type=None,
+            fixed_sites=fixed_sites,
         )
         if (
             splice_graph_cache_dir
@@ -8013,6 +8147,11 @@ def run_transcript_assembly(
         rescue_target_transcripts=all_transcripts,
         restrict_splice_type=None,
     )
+
+    if sg_reused is not None:
+        _recount_sites_from_read_paths(
+            sg_all, mp_all_counter, all_transcripts, contig_acc, contig_strand
+        )
 
     q = Quantify(
         run_EM,
@@ -8821,6 +8960,184 @@ def count_reads_from_bam(bam_filename):
         return count
 
 
+def _filter_SE_by_overlapping_ME_support(
+    SE_transcripts, ME_transcripts, SE_input_transcripts, min_ratio, contig_acc, contig_strand
+):
+    """min_SE_to_overlapping_ME_support_ratio: keep an SE model that overlaps ME models
+    only when its assembly read support is at least min_ratio of the best-supported
+    overlapping ME model's (reads shared between ME models are not deduplicated once
+    the models are lightened, so the strongest one stands in for the locus)."""
+    import intervaltree as itree
+
+    me_tree = itree.IntervalTree()
+    for t in ME_transcripts:
+        lend, rend = t.get_coords()
+        me_tree[lend : rend + 1] = t
+    ref_tree = itree.IntervalTree()
+    for t in SE_input_transcripts or []:
+        lend, rend = t.get_coords()
+        ref_tree[lend : rend + 1] = True
+    kept = []
+    n_drop = n_noME = n_ref = 0
+    for t in SE_transcripts:
+        lend, rend = t.get_coords()
+        overlapping = [iv.data for iv in me_tree[lend : rend + 1]]
+        if not overlapping:
+            n_noME += 1
+            kept.append(t)
+            continue
+        if ref_tree[lend : rend + 1]:
+            n_ref += 1
+            kept.append(t)
+            continue
+        me_support = max((m.get_assembly_read_support() or 0) for m in overlapping)
+        se_support = t.get_assembly_read_support()
+        if se_support is not None and me_support > 0 and se_support < min_ratio * me_support:
+            n_drop += 1
+            continue
+        kept.append(t)
+    logger.info(
+        f"[{contig_acc}{contig_strand}] SE models vs overlapping ME support (min ratio "
+        f"{min_ratio}): {n_drop} dropped, {len(kept)} kept of {len(SE_transcripts)} "
+        f"({n_noME} overlap no ME model, {n_ref} overlap a single-exon input transcript)"
+    )
+    return kept
+
+
+def _recount_sites_from_read_paths(sg, mp_counter, transcripts, contig_acc, contig_strand):
+    """combined_graph_reuse_ME_graph: the ME graph's sites keep their positions and their
+    keep/drop verdicts, but their read support is recounted from the reads mapped to the
+    combined graph: a read counts toward a TSS / PolyA site when its path starts or ends on
+    that site node (read weight, so on the scale of the original bam). Unspliced reads that
+    fit a spliced or a kept SE model thus count; reads that found no path do not. A site
+    never drops below the support it had in its own pass. Models' cached TSS / PolyA read
+    counts are refreshed from the recounted sites."""
+    from collections import defaultdict
+
+    support = defaultdict(float)
+    for pair in mp_counter.get_all_MultiPathCountPairs():
+        mp, _ = pair.get_multipath_and_count()
+        path = mp.get_simple_path()
+        if not path:
+            continue
+        weight = mp.get_read_weight()
+        for node_id in {path[0], path[-1]}:
+            if isinstance(node_id, str) and node_id.startswith(("TSS:", "POLYA:")):
+                support[node_id] += weight
+    n_sites = n_raised = 0
+    for node in sg._splice_graph or []:
+        if type(node).__name__ not in ("TSS", "PolyAsite"):
+            continue
+        n_sites += 1
+        before = node.get_read_support()
+        after = max(before, support.get(node.get_id(), 0.0))
+        if after > before:
+            node.set_read_support(after)
+            n_raised += 1
+    for t in transcripts:
+        path = t.get_simple_path()
+        if not path:
+            continue
+        for node_id in {path[0], path[-1]}:
+            if isinstance(node_id, str) and node_id.startswith("TSS:"):
+                t.set_TSS_read_count(sg.get_node_obj_via_id(node_id).get_read_support())
+            elif isinstance(node_id, str) and node_id.startswith("POLYA:"):
+                t.set_PolyA_read_count(sg.get_node_obj_via_id(node_id).get_read_support())
+    logger.info(
+        f"[{contig_acc}{contig_strand}] combined graph reusing the ME graph: site read support "
+        f"recounted from mapped read paths, {n_raised} of {n_sites} sites raised"
+    )
+
+
+def _combine_ME_SE_sites(contig_acc, contig_strand, ME_sites, SE_sites, SE_transcripts):
+    """combined_graph_fixed_sites: the combined graph's sites. All of the ME graph's,
+    plus those SE sites that are an SE model's flagged end, where no ME site of the
+    kind lies within half the alt-site window: the SE pass contributes single-exon
+    models and their termini, nothing else. An SE model whose flagged end lies that
+    close to an ME site is moved onto it, so its end and the site coincide in the
+    combined graph."""
+    combined = dict()
+    ME_pos = dict()
+    # flagged ends of the SE models, per kind
+    SE_ends = {"TSS": set(), "POLYA": set()}
+    for t in SE_transcripts or []:
+        lend, rend = t.get_coords()
+        try:
+            flags = (("TSS", t.has_TSS()), ("POLYA", t.has_PolyA()))
+        except AssertionError:
+            continue
+        for kind, flagged in flags:
+            if flagged:
+                left = (kind == "TSS") == (contig_strand == "+")
+                SE_ends[kind].add(lend if left else rend)
+    for kind, window_key in (
+        ("TSS", "max_dist_between_alt_TSS_sites"),
+        ("POLYA", "max_dist_between_alt_polyA_sites"),
+    ):
+        D = int(LRAA_Globals.config[window_key] / 2)
+        me = list(ME_sites.get(kind) or [])
+        positions = sorted(s.get_coords()[0] for s in me)
+        ME_pos[kind] = (positions, D)
+        kept_se = []
+        n_absorbed = 0
+        n_unused = 0
+        for s in SE_sites.get(kind) or []:
+            p = s.get_coords()[0]
+            if p not in SE_ends[kind]:
+                n_unused += 1
+            elif _nearest_within(positions, p, D) is None:
+                kept_se.append(s)
+            else:
+                n_absorbed += 1
+        combined[kind] = me + kept_se
+        logger.info(
+            f"[{contig_acc}{contig_strand}] combined graph fixed sites: {kind} "
+            f"{len(me)} from ME, {len(kept_se)} from SE, {n_absorbed} SE absorbed "
+            f"into ME sites within {D} bp, {n_unused} SE not an SE model's end"
+        )
+
+    n_moved = 0
+    for t in SE_transcripts or []:
+        lend, rend = t.get_coords()
+        new_lend, new_rend = lend, rend
+        try:
+            ends = (("TSS", t.has_TSS()), ("POLYA", t.has_PolyA()))
+        except AssertionError:
+            continue
+        for kind, flagged in ends:
+            if not flagged:
+                continue
+            positions, D = ME_pos[kind]
+            left = (kind == "TSS") == (contig_strand == "+")
+            end = lend if left else rend
+            q = _nearest_within(positions, end, D)
+            if q is not None and q != end:
+                if left:
+                    new_lend = q
+                else:
+                    new_rend = q
+        if (new_lend, new_rend) != (lend, rend) and new_lend <= new_rend:
+            t.move_terminal_coords(new_lend, new_rend)
+            n_moved += 1
+    if n_moved:
+        logger.info(
+            f"[{contig_acc}{contig_strand}] combined graph fixed sites: "
+            f"{n_moved} SE model ends moved onto ME sites"
+        )
+    return combined
+
+
+def _nearest_within(sorted_positions, p, D):
+    i = bisect.bisect_left(sorted_positions, p)
+    best = None
+    for j in (i - 1, i):
+        if 0 <= j < len(sorted_positions):
+            d = abs(sorted_positions[j] - p)
+            if d <= D and (best is None or d < abs(best - p)):
+                best = sorted_positions[j]
+    return best
+
+
 def build_ME_transcripts(
     contig_acc,
     contig_strand,
@@ -8829,6 +9146,7 @@ def build_ME_transcripts(
     restrict_region_lend,
     restrict_region_rend,
     input_transcripts,
+    site_sink=None,
 ):
 
     sg_ME = Splice_graph()
@@ -8853,6 +9171,17 @@ def build_ME_transcripts(
         quant_mode=False,
         restrict_splice_type=ME_pass_splice_type,
     )
+
+    if site_sink is not None:
+        # combined_graph_fixed_sites: the sites this graph kept, for the combined graph
+        site_sink["TSS"] = list(sg_ME._TSS_objs)
+        site_sink["POLYA"] = list(sg_ME._PolyA_objs)
+        if (
+            LRAA_Globals.config.get("combined_graph_reuse_ME_graph", False)
+            and not sg_ME.is_empty()
+        ):
+            # combined_graph_reuse_ME_graph: the graph itself, kept for the combined pass
+            site_sink["graph"] = sg_ME
 
     if sg_ME.is_empty():
         logger.info(f"-no splice graph created for contig: {contig_acc}.... skipping.")
@@ -8969,6 +9298,7 @@ def build_SE_transcripts(
     restrict_region_rend,
     transcripts_incl_in_graph,
     SE_read_encapsulation_mask,
+    site_sink=None,
 ):
 
     sg_SE = Splice_graph()
@@ -8990,6 +9320,21 @@ def build_SE_transcripts(
         restrict_splice_type="SE",
         SE_read_encapsulation_mask=SE_read_encapsulation_mask,
     )
+
+    if site_sink is not None:
+        # combined_graph_fixed_sites: the sites this graph kept, for the combined graph
+        site_sink["TSS"] = list(sg_SE._TSS_objs)
+        site_sink["POLYA"] = list(sg_SE._PolyA_objs)
+        if LRAA_Globals.config.get(
+            "combined_graph_reuse_ME_graph", False
+        ) and LRAA_Globals.config.get(
+            "combined_graph_reuse_ME_graph_SE_segments", False
+        ) and not sg_SE.is_empty():
+            site_sink["exon_segments"] = [
+                n.get_coords()
+                for n in sg_SE._splice_graph
+                if type(n).__name__ == "Exon"
+            ]
 
     if sg_SE.is_empty():
         logger.info(f"-no splice graph created for contig: {contig_acc}.... skipping.")

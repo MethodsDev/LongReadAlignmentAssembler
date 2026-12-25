@@ -702,7 +702,7 @@ def refine_TSS_simple_path(splice_graph, simple_path, full_window=False, own_end
     if len(TSS_indices) == 0:
         return simple_path
 
-    logger.debug(
+    logger.log(LRAA_Globals.TRACE, 
         "Found TSS in path {} at indices {}".format(nodes_with_coords_list, TSS_indices)
     )
 
@@ -768,7 +768,7 @@ def refine_TSS_simple_path(splice_graph, simple_path, full_window=False, own_end
     # regenerate the simple path
     simple_path = [x[0] for x in nodes_with_coords_list]
 
-    logger.debug("TRIMMED to TSS {} {}".format(contig_strand, simple_path))
+    logger.log(LRAA_Globals.TRACE, "TRIMMED to TSS {} {}".format(contig_strand, simple_path))
 
     return simple_path
 
@@ -793,7 +793,7 @@ def refine_PolyA_simple_path(splice_graph, simple_path, full_window=False, own_e
     if len(polyA_indices) == 0:
         return simple_path
 
-    logger.debug(
+    logger.log(LRAA_Globals.TRACE, 
         "Found POLYA in path {} at indices {}".format(
             nodes_with_coords_list, polyA_indices
         )
@@ -864,7 +864,7 @@ def refine_PolyA_simple_path(splice_graph, simple_path, full_window=False, own_e
     # regenerate the simple path
     simple_path = [x[0] for x in nodes_with_coords_list]
 
-    logger.debug("TRIMMED to POLYA {} {}".format(contig_strand, simple_path))
+    logger.log(LRAA_Globals.TRACE, "TRIMMED to POLYA {} {}".format(contig_strand, simple_path))
 
     # print("\nSimple path output: {}".format(simple_path))
 

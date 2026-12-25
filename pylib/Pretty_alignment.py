@@ -206,7 +206,7 @@ class Pretty_alignment:
         read_sequence = pysam_alignment.query_sequence
         read_name = Util_funcs.get_read_name_include_sc_encoding(pysam_alignment)
         if read_sequence is None:
-            logger.debug(
+            logger.log(LRAA_Globals.TRACE, 
                 "Read %s missing query sequence; skipping soft-clip sequence inspection",
                 read_name,
             )
@@ -281,7 +281,7 @@ class Pretty_alignment:
             )
             if whole_clip_polyA or (strip_on_proximal and self.has_external_tail):
                 right_soft_clipping = 0
-                logger.debug("Stripped polyA from end of read {}".format(read_name))
+                logger.log(LRAA_Globals.TRACE, "Stripped polyA from end of read {}".format(read_name))
 
         elif (not tx_forward) and left_soft_clipping >= min_PolyA_ident_length:
             whole_clip_polyT = (
@@ -290,7 +290,7 @@ class Pretty_alignment:
             )
             if whole_clip_polyT or (strip_on_proximal and self.has_external_tail):
                 left_soft_clipping = 0
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "Stripped polyT from beginning of read {}".format(read_name)
                 )
 
@@ -329,7 +329,7 @@ class Pretty_alignment:
                 and set(left_soft_clipped_seq.upper()) == {"G"}
             ):
                 left_soft_clipping = 0
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "Stripped untemplated G's from start of read {}".format(read_name)
                 )
 
@@ -339,7 +339,7 @@ class Pretty_alignment:
                 and set(right_soft_clipped_seq.upper()) == {"C"}
             ):
                 right_soft_clipping = 0
-                logger.debug(
+                logger.log(LRAA_Globals.TRACE, 
                     "Stripped untemplated G's from end of read {}".format(read_name)
                 )
 
@@ -393,7 +393,7 @@ class Pretty_alignment:
                 )
                 if run >= min_prox_G:
                     left_soft_clipping = 0
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "Stripped proximal untemplated G run ({}) from start of read {}".format(
                             run, read_name
                         )
@@ -405,7 +405,7 @@ class Pretty_alignment:
                 )
                 if run >= min_prox_G:
                     right_soft_clipping = 0
-                    logger.debug(
+                    logger.log(LRAA_Globals.TRACE, 
                         "Stripped proximal untemplated C run ({}) from end of read {}".format(
                             run, read_name
                         )
@@ -1118,7 +1118,7 @@ class Pretty_alignment:
                 alignment_segments.append(list(aligned_pair))
 
 
-        logger.debug(
+        logger.log(LRAA_Globals.TRACE, 
             "read {} pretty alignment segments: {}".format(
                 read_name, alignment_segments
             )
@@ -1202,7 +1202,7 @@ class Pretty_alignment:
             prev_read_start = read_start
             prev_ref_start = ref_start
 
-        logger.debug(
+        logger.log(LRAA_Globals.TRACE, 
             "genome segments from read: {}: {}".format(read_name, genome_segments)
         )
 

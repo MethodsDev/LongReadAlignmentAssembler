@@ -199,6 +199,10 @@ class TSS(GenomeFeature):
         # implement your own!
         return self._count
 
+    def set_read_support(self, count):
+        # combined_graph_reuse_ME_graph: recounted from the reads mapped to the graph
+        self._count = count
+
     def set_cap_counts(self, informative, marked):
         self._cap_informative = informative
         self._cap_marked = marked
@@ -255,6 +259,10 @@ class PolyAsite(GenomeFeature):
     def get_read_support(self):
         # implement your own!
         return self._count
+
+    def set_read_support(self, count):
+        # combined_graph_reuse_ME_graph: recounted from the reads mapped to the graph
+        self._count = count
 
     def set_pas_provisional(self, flag=True):
         self._pas_provisional = bool(flag)

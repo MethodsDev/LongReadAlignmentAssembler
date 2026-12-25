@@ -390,6 +390,11 @@ workflow LRAA_wf {
         # empty-droplet filter and Seurat are skipped and these clusters are used for the
         # per-cluster pseudobulk.
         File? cell_clusters_tsv
+        # With cell_clusters_tsv, discovery also prunes TSS and PolyA sites cell-type
+        # aware (LRAA config site_cell_clusters_tsv): a site failing the support fraction
+        # on the pooled reads is kept when it passes within one cluster's reads (a TSS
+        # must carry the cap signature).
+        Boolean cluster_aware_site_pruning = true
         # Also write one bam per cell cluster (the input bam split by each read's cell
         # barcode), for viewing reads by cluster or running LRAA on one cluster. Needs
         # clusters (Seurat or cell_clusters_tsv); restricted to main_chromosomes.
@@ -439,6 +444,12 @@ workflow LRAA_wf {
         Int memoryGBbuildSparseMatrices = 64
         Int memoryGBFilterCells = 32
         Int memoryGBSeurat = 32
+    }
+
+    # the cluster table for discovery's cell-type aware site pruning; a declaration in a
+    # conditional, since WDL 1.0 has no None for a ternary's other arm
+    if (cluster_aware_site_pruning && !quant_only) {
+        File? site_clusters_for_discovery = cell_clusters_tsv
     }
 
     # Memory, one rule per shape of run.
@@ -735,6 +746,7 @@ workflow LRAA_wf {
                     gene_body_counts = gene_body_counts_run,
                     count_only_immune_genes = count_only_immune_genes,
                     count_only_genes_gtf = count_only_genes_gtf,
+                    site_cell_clusters_tsv = site_clusters_for_discovery,
                     genome_build = genome_build,
                     retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                     rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,
@@ -856,6 +868,7 @@ workflow LRAA_wf {
                 gene_body_counts = gene_body_counts_run,
                 count_only_immune_genes = count_only_immune_genes,
                 count_only_genes_gtf = count_only_genes_gtf,
+                site_cell_clusters_tsv = site_clusters_for_discovery,
                 genome_build = genome_build,
                 retain_normalized_splice_graph_bam = retain_normalized_splice_graph_bam,
                 rescue_unassigned_reads_via_transcriptome_alignment = rescue_unassigned_reads_via_transcriptome_alignment,

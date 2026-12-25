@@ -600,12 +600,13 @@ class MultiPath:
                 if not isinstance(node_id, str):
                     continue
                 if node_id.startswith("TSS:"):
-                    transcript_obj.set_TSS_read_count(
-                        sg.get_node_obj_via_id(node_id).get_read_support()
-                    )
+                    TSS_node = sg.get_node_obj_via_id(node_id)
+                    transcript_obj.set_TSS_read_count(TSS_node.get_read_support())
+                    transcript_obj.record_cluster_kept_site(TSS_node, "TSS")
                 elif node_id.startswith("POLYA:"):
                     polyA_obj = sg.get_node_obj_via_id(node_id)
                     transcript_obj.set_PolyA_read_count(polyA_obj.get_read_support())
+                    transcript_obj.record_cluster_kept_site(polyA_obj, "PolyA")
                     # recorded now: the transcript is lightened (multipath dropped)
                     # before its GTF is written
                     ip_spared = polyA_obj.get_ip_spared()

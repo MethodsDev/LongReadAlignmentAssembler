@@ -57,10 +57,13 @@ def test_a_positional_quant_mode_still_reaches_quant_mode():
 # positional argument onto the wrong name) and one APPENDED after it without a
 # deliberate edit here.
 _EXPECTED_TAIL = {
+    # fixed_sites (combined_graph_fixed_sites: the combined graph takes the ME / SE
+    # passes' TSS / PolyA sites as given) is appended after reference_transcripts.
     "build_splice_graph_for_contig": (
         "restrict_splice_type",
         "SE_read_encapsulation_mask",
         "reference_transcripts",
+        "fixed_sites",
     ),
     "_compute_splice_graph_cache_entry": (
         "transcripts",
