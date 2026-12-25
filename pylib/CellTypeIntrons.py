@@ -15,12 +15,26 @@ size, (sum w)^2 / sum w^2, as the isoform reprieve does (SiteClusters).
 
 import logging
 import math
+import os
 from collections import defaultdict
 
 import LRAA_Globals
 import SiteClusters
 
 logger = logging.getLogger(__name__)
+
+
+def _eval_line(fmt, *args):
+    """An eval-log line (site_cell_clusters_eval_log): logged, and appended to
+    __cell_type_intron_eval.<pid>.tsv in the working directory, since a contig
+    worker's log does not reach run.log without --debug."""
+    line = fmt % args
+    logger.info(line)
+    try:
+        with open(f"__cell_type_intron_eval.{os.getpid()}.tsv", "at") as ofh:
+            ofh.write(line + "\n")
+    except OSError:
+        pass
 
 # per cluster: [reads, weight, weight^2, set(barcodes)]
 READS, WEIGHT, WEIGHT2, CELLS = 0, 1, 2, 3
@@ -127,7 +141,7 @@ def flag_cell_type_introns(mp_counter, splice_graph, clusters, contig_acc, conti
         competitors = (by_lend[intron[0]] | by_rend[intron[1]]) - {intron}
         if not competitors:
             if eval_log:  # nothing to switch with: a PSI of 1 everywhere
-                logger.info(
+                _eval_line(
                     "INTRON_CLUSTER_UNTESTED\t%s%s\t%d-%d\t%d",
                     contig_acc, contig_strand, intron[0], intron[1],
                     sum(mp.get_read_count() for mp in mps),
@@ -151,7 +165,7 @@ def flag_cell_type_introns(mp_counter, splice_graph, clusters, contig_acc, conti
             if flag:
                 flagged.setdefault(intron, []).append(c)
             if eval_log and stats is not None:
-                logger.info(
+                _eval_line(
                     "INTRON_CLUSTER_EVAL\t%s%s\t%d-%d\t%s\t%d\t%d\t%d\t%.3f\t%.3f\t%.3f\t%.3f\t%.1f\t%.1f\t%s",
                     contig_acc, contig_strand, intron[0], intron[1], c,
                     n_acc[c][READS], len(n_acc[c][CELLS]), d_acc[c][READS],
@@ -276,7 +290,7 @@ def restore_best_carriers(
                 return "." if x is None else "{}:{}".format(
                     x[1].get_transcript_id(), ",".join(str(round(v, 1)) for v in x[0])
                 )
-            logger.info(
+            _eval_line(
                 "INTRON_RESTORE_EVAL\t%s%s\t%d-%d\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s",
                 contig_acc, contig_strand, intron[0], intron[1], ",".join(wanted),
                 n_all, n_unexpl, len(cand), len(kept_carriers),
