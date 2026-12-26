@@ -1138,7 +1138,14 @@ class Splice_graph:
                 if intron_spans is None:
                     return bool(require_spliced)
                 return _in_intron(pos)
-            use_TSS = LRAA_Globals.config.get("ME_graph_sites_count_unspliced_TSS", True)
+            TSS_mode = LRAA_Globals.config.get("ME_graph_sites_count_unspliced_TSS", True)
+            support_only_TSS = TSS_mode == "support_only"
+            use_TSS = bool(TSS_mode)
+            # support_only: the spliced reads' TSS tallies, restored before site calling;
+            # the unspliced reads' share is kept aside and added to the sites afterwards
+            spliced_only_TSS_counter = (
+                dict(TSS_position_counter) if support_only_TSS else None
+            )
             # spliced-read ends recorded so far (the main loop saw spliced reads only)
             spliced_TSS = sorted(p for p, w in TSS_position_counter.items() if w > 0)
             spliced_polyA = sorted(p for p, w in polyA_position_counter.items() if w > 0)
@@ -1176,7 +1183,8 @@ class Splice_graph:
                 n_unspliced_used += 1
                 TSS_pos, polyA_pos = (lend, rend) if contig_strand == "+" else (rend, lend)
                 count_TSS = use_TSS and (
-                    not _need_spliced(TSS_pos)
+                    support_only_TSS  # cannot make a site, so no spliced-end test
+                    or not _need_spliced(TSS_pos)
                     or _has_spliced_end(spliced_TSS, TSS_pos, TSS_d)
                 )
                 count_polyA = not _need_spliced(polyA_pos) or _has_spliced_end(
@@ -1201,6 +1209,15 @@ class Splice_graph:
                 require_spliced if intron_spans is None
                 else "in_introns (%d spans)" % len(intron_spans),
             )
+            if support_only_TSS:
+                unspliced_TSS_counter = defaultdict(float)
+                for pos, w in TSS_position_counter.items():
+                    extra = w - spliced_only_TSS_counter.get(pos, 0)
+                    if extra > 0:
+                        unspliced_TSS_counter[pos] = extra
+                TSS_position_counter.clear()
+                TSS_position_counter.update(spliced_only_TSS_counter)
+                self._ME_unspliced_TSS_support = unspliced_TSS_counter
 
         try:
             logger.info(
@@ -1296,6 +1313,7 @@ class Splice_graph:
                 )
 
             if LRAA_Globals.config["infer_TSS"]:
+                n_before = len(self._TSS_objs)
                 self._incorporate_TSS_objects(
                     contig_acc,
                     contig_strand,
@@ -1303,6 +1321,13 @@ class Splice_graph:
                     TSS_cap_counter=TSS_cap_counter,
                     cluster_counter=TSS_cluster_counter,
                 )
+                unspliced_support = getattr(self, "_ME_unspliced_TSS_support", None)
+                if unspliced_support:
+                    self._add_unspliced_TSS_support(
+                        contig_acc, contig_strand, self._TSS_objs[n_before:],
+                        unspliced_support,
+                    )
+                self._ME_unspliced_TSS_support = None
 
             if LRAA_Globals.config["infer_PolyA"]:
                 self._incorporate_PolyA_objects(
@@ -1313,6 +1338,35 @@ class Splice_graph:
                 )
 
         return
+
+    def _add_unspliced_TSS_support(self, contig_acc, contig_strand, TSS_objs, unspliced_support):
+        """ME_graph_sites_count_unspliced_TSS = "support_only": unspliced reads' 5' ends
+        within half the TSS site window of a TSS called from spliced reads add to its
+        read support (each end to its nearest site); ends near no site count nowhere."""
+        D = LRAA_Globals.config["max_dist_between_alt_TSS_sites"] // 2
+        sites = sorted(TSS_objs, key=lambda o: o.get_coords()[0])
+        pos = [o.get_coords()[0] for o in sites]
+        added = defaultdict(float)
+        n_used = n_unused = 0.0
+        for p, w in unspliced_support.items():
+            i = bisect.bisect_left(pos, p)
+            best = None
+            for j in (i - 1, i):
+                if 0 <= j < len(pos) and abs(pos[j] - p) <= D:
+                    if best is None or abs(pos[j] - p) < abs(pos[best] - p):
+                        best = j
+            if best is None:
+                n_unused += w
+                continue
+            added[best] += w
+            n_used += w
+        for j, w in added.items():
+            sites[j].set_read_support(sites[j].get_read_support() + w)
+        logger.info(
+            "[%s%s] ME graph TSS (support_only): unspliced 5' ends add %.1f reads to %d of "
+            "%d spliced-read TSS sites; %.1f near no site not counted",
+            contig_acc, contig_strand, n_used, len(added), len(sites), n_unused,
+        )
 
     @staticmethod
     def _site_within_window(site_objs, position, window):

@@ -424,9 +424,15 @@ config = {
     # strand, minus bases inside any guide exon) or "annotated_and_reads" (also the
     # introns of spliced reads with at least min_intron_support reads).
     "ME_graph_unspliced_ends_intron_source": "annotated",
-    # With the key above: whether unspliced reads' 5' ends count toward TSS sites (on for
-    # 5'-end protocols; 3' data may turn it off).
-    "ME_graph_sites_count_unspliced_TSS": True,
+    # With the key above: how unspliced reads' 5' ends count toward ME graph TSS sites.
+    # True: like spliced reads' (they can make a site); False: not at all;
+    # "support_only": TSS sites are called from spliced reads alone, then unspliced 5'
+    # ends within half the site window add read support to them; they never make a TSS.
+    # A TSS of unspliced reads alone comes from the SE pass, and only where no ME TSS
+    # lies within half the window (_combine_ME_SE_sites). Unspliced 5' ends are mostly
+    # 5' truncations in 3' data; counted before the site floor they lifted truncation
+    # points with a few spliced starts into CAGE-poor TSS sites (2026-12-26).
+    "ME_graph_sites_count_unspliced_TSS": "support_only",
     # With combined_graph_reuse_ME_graph: also give exon nodes to the parts of the SE
     # graph's exon segments the reused graph does not cover (no sites, no fracturing),
     # so unspliced reads there are assigned paths instead of none or a spacer.
