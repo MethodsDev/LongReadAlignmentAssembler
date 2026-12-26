@@ -417,7 +417,13 @@ config = {
     "ME_graph_sites_count_compatible_unspliced_reads": True,
     # With the key above: an unspliced read's end counts only where a spliced read also
     # ends within half the site window (adds support, never creates a site alone).
-    "ME_graph_unspliced_ends_require_spliced_end": True,
+    # True: everywhere; "in_introns": only for ends inside an intron (see the next key),
+    # elsewhere unspliced ends count freely; False: never required.
+    "ME_graph_unspliced_ends_require_spliced_end": "in_introns",
+    # With "in_introns" above, which introns: "annotated" (guide/reference introns on the
+    # strand, minus bases inside any guide exon) or "annotated_and_reads" (also the
+    # introns of spliced reads with at least min_intron_support reads).
+    "ME_graph_unspliced_ends_intron_source": "annotated",
     # With the key above: whether unspliced reads' 5' ends count toward TSS sites (on for
     # 5'-end protocols; 3' data may turn it off).
     "ME_graph_sites_count_unspliced_TSS": True,

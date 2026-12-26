@@ -377,6 +377,15 @@ class Splice_graph:
             }
         ) if not quant_mode else []
 
+        # guide introns minus guide exons (merged spans), for
+        # ME_graph_unspliced_ends_require_spliced_end = "in_introns"; needed by the read
+        # pass, which runs before the guide is folded in below.
+        self._guide_intronic_spans = (
+            self._guide_intronic_only_spans(input_transcripts, contig_strand)
+            if not quant_mode and restrict_splice_type == "ME"
+            else []
+        )
+
         if bam_files:
             # accumulate coverage/intron/TSS/PolyA evidence across all bam inputs
             for bamf in bam_files:
@@ -1101,6 +1110,34 @@ class Splice_graph:
             require_spliced = LRAA_Globals.config.get(
                 "ME_graph_unspliced_ends_require_spliced_end", True
             )
+            # "in_introns": the spliced-end requirement applies only to ends inside an
+            # intron; intronic unspliced ends were most of the extra, atlas-poor PolyA
+            # sites (2026-12-26).
+            intron_spans = None
+            if require_spliced == "in_introns":
+                intron_spans = list(getattr(self, "_guide_intronic_spans", []) or [])
+                if (
+                    LRAA_Globals.config.get(
+                        "ME_graph_unspliced_ends_intron_source", "annotated"
+                    )
+                    == "annotated_and_reads"
+                ):
+                    intron_spans.extend(
+                        (il, ir)
+                        for (il, ir, _o), c in intron_counter.items()
+                        if c >= Splice_graph._min_intron_support
+                    )
+                intron_spans = Splice_graph._merge_spans(intron_spans)
+            intron_span_starts = [a for a, _b in intron_spans] if intron_spans else []
+
+            def _in_intron(pos):
+                i = bisect.bisect_right(intron_span_starts, pos) - 1
+                return i >= 0 and pos <= intron_spans[i][1]
+
+            def _need_spliced(pos):
+                if intron_spans is None:
+                    return bool(require_spliced)
+                return _in_intron(pos)
             use_TSS = LRAA_Globals.config.get("ME_graph_sites_count_unspliced_TSS", True)
             # spliced-read ends recorded so far (the main loop saw spliced reads only)
             spliced_TSS = sorted(p for p, w in TSS_position_counter.items() if w > 0)
@@ -1139,9 +1176,10 @@ class Splice_graph:
                 n_unspliced_used += 1
                 TSS_pos, polyA_pos = (lend, rend) if contig_strand == "+" else (rend, lend)
                 count_TSS = use_TSS and (
-                    not require_spliced or _has_spliced_end(spliced_TSS, TSS_pos, TSS_d)
+                    not _need_spliced(TSS_pos)
+                    or _has_spliced_end(spliced_TSS, TSS_pos, TSS_d)
                 )
-                count_polyA = not require_spliced or _has_spliced_end(
+                count_polyA = not _need_spliced(polyA_pos) or _has_spliced_end(
                     spliced_polyA, polyA_pos, polyA_d
                 )
                 if not (count_TSS or count_polyA):
@@ -1159,7 +1197,9 @@ class Splice_graph:
                 "[%s%s] ME graph sites: %d of %d unspliced reads lie within spliced-read "
                 "exon coverage; %d TSS and %d PolyA ends counted (require spliced end: %s)",
                 contig_acc, contig_strand, n_unspliced_used, n_unspliced,
-                n_TSS_counted, n_polyA_counted, require_spliced,
+                n_TSS_counted, n_polyA_counted,
+                require_spliced if intron_spans is None
+                else "in_introns (%d spans)" % len(intron_spans),
             )
 
         try:
@@ -2148,6 +2188,44 @@ class Splice_graph:
             append_log_file("__prefilter_PolyAsite_info.bed", self._PolyA_objs)
 
         return
+
+    @staticmethod
+    def _merge_spans(spans):
+        """Sorted, merged (lend, rend) spans (inclusive coordinates)."""
+        merged = []
+        for a, b in sorted(spans):
+            if merged and a <= merged[-1][1] + 1:
+                if b > merged[-1][1]:
+                    merged[-1][1] = b
+            else:
+                merged.append([a, b])
+        return [(a, b) for a, b in merged]
+
+    @staticmethod
+    def _guide_intronic_only_spans(input_transcripts, contig_strand):
+        """Bases inside some guide intron and outside every guide exon, on the strand."""
+        introns, exons = [], []
+        for t in input_transcripts or []:
+            if t.get_strand() != contig_strand:
+                continue
+            exons.extend(tuple(e) for e in t.get_exon_segments())
+            introns.extend(t.get_introns())
+        introns = Splice_graph._merge_spans(introns)
+        exons = Splice_graph._merge_spans(exons)
+        out, j = [], 0
+        for a, b in introns:
+            cur = a
+            while j < len(exons) and exons[j][1] < a:
+                j += 1
+            k = j
+            while k < len(exons) and exons[k][0] <= b:
+                if exons[k][0] > cur:
+                    out.append((cur, exons[k][0] - 1))
+                cur = max(cur, exons[k][1] + 1)
+                k += 1
+            if cur <= b:
+                out.append((cur, b))
+        return out
 
     def _integrate_input_transcript_structures(
         self, transcripts, contig_acc, contig_strand, quant_mode=False
