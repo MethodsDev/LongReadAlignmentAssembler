@@ -181,8 +181,10 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import sys
+import uuid
 
 import pysam
 
@@ -542,6 +544,10 @@ def _read_gtf_stamp(stamp_path):
         return None
 
 
+def _unique_token():
+    return "{}.{}.{}".format(socket.gethostname(), os.getpid(), uuid.uuid4().hex)
+
+
 def _build_gtf_index(gtf_filename, gz_path):
     """Sort, compress and index a copy of ``gtf_filename``.
 
@@ -552,8 +558,11 @@ def _build_gtf_index(gtf_filename, gz_path):
     build the same index and a half-written one must never be visible.
     """
 
-    tmp_sorted = "{}.{}.sorting".format(gz_path, os.getpid())
-    tmp_gz = "{}.{}.tmp".format(gz_path, os.getpid())
+    # Unique per builder, not per pid: containers sharing a bind-mounted reference directory reuse
+    # small pids, and two builders writing one temporary interleave into a corrupt index.
+    token = _unique_token()
+    tmp_sorted = "{}.{}.sorting".format(gz_path, token)
+    tmp_gz = "{}.{}.tmp".format(gz_path, token)
 
     try:
         env = dict(os.environ, LC_ALL="C")
@@ -626,7 +635,7 @@ def ensure_gtf_index(gtf_filename, cache_dir=None):
         try:
             os.makedirs(home, exist_ok=True)
             _build_gtf_index(gtf_filename, gz)
-            tmp_stamp = "{}.{}.tmp".format(stamp, os.getpid())
+            tmp_stamp = "{}.{}.tmp".format(stamp, _unique_token())
             with open(tmp_stamp, "wt") as ofh:
                 json.dump({"key": key}, ofh)
             os.replace(tmp_stamp, stamp)

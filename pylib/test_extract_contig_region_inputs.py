@@ -1601,3 +1601,9 @@ def test_gene_on_both_strands_keeps_its_transcripts_apart():
     by_strand = {g.strand: g for g in annotation.genes.values()}
     assert by_strand["+"].transcript_ids == ["tx_plus"]
     assert by_strand["-"].transcript_ids == ["tx_minus"]
+
+def test_gtf_index_temporaries_unique_when_pids_repeat(monkeypatch):
+    """Containers sharing a reference directory reuse small pids; builders must not share temporaries."""
+    monkeypatch.setattr(extractor.os, "getpid", lambda: 7)
+    tokens = {extractor._unique_token() for _ in range(50)}
+    assert len(tokens) == 50
