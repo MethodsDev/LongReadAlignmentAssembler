@@ -944,6 +944,12 @@ config = {
     # Internal priming is rejected during PolyA site identification
     "filter_internal_priming": True,
     "restrict_internal_priming_filter_to_monoexonic": True,
+    # Util_funcs.looks_internally_primed also fires on the PolyASite atlas's own rule:
+    # >= 7 A's or an A-hexamer in the 10 bases downstream of the 3' end (in transcript
+    # sense), besides >= 12 of 20 or an A-hexamer in the first 8. Added 2026-12-25: read
+    # ends from unspliced 3' fragments (ME_graph_sites_count_compatible_unspliced_reads)
+    # brought many A-rich sites that passed the older rule and are absent from the atlas.
+    "internal_priming_polyASite_rule": True,
     # When True, a monoexonic transcript that looks internally primed is retained if its
     # 3' end agrees with a reference annotation 3' end -- proximity to a known_transcripts
     # terminus, not to any measured cleavage atlas. Off by default: a monoexonic model has

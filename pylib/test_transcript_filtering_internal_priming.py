@@ -277,3 +277,31 @@ def test_gate_is_strand_aware():
     # the same coordinate on '+' looks downstream instead, which is clean here
     kept_plus = _polyA_sites(contig_seq, {1001: 40}, strand="+")
     assert kept_plus == [1001]
+
+
+# ------------------------------------------- internal_priming_polyASite_rule (7 of 10)
+
+def test_polyASite_rule_fires_on_seven_of_first_ten(monkeypatch):
+    monkeypatch.setitem(LRAA_Globals.config, "internal_priming_polyASite_rule", True)
+    # 7 A's in the first 10 downstream, no hexamer, only 7 of 20 overall
+    plus = "C" * 10 + "AACAACAAAC" + "C" * 10
+    assert Util_funcs.looks_internally_primed(plus, 10, "+") is True
+    minus = "C" * 10 + "GTTTGTTGTT" + "C" * 10  # downstream of position 21 on '-' is 11..20
+    assert Util_funcs.looks_internally_primed(minus, 21, "-") is True
+    monkeypatch.setitem(LRAA_Globals.config, "internal_priming_polyASite_rule", False)
+    assert Util_funcs.looks_internally_primed(plus, 10, "+") is False
+    assert Util_funcs.looks_internally_primed(minus, 21, "-") is False
+
+
+def test_polyASite_rule_fires_on_hexamer_at_positions_nine_to_ten(monkeypatch):
+    monkeypatch.setitem(LRAA_Globals.config, "internal_priming_polyASite_rule", True)
+    plus = "C" * 10 + "CCCCAAAAAA" + "C" * 10  # hexamer ends at base 10, not in first 8
+    assert Util_funcs.looks_internally_primed(plus, 10, "+") is True
+    monkeypatch.setitem(LRAA_Globals.config, "internal_priming_polyASite_rule", False)
+    assert Util_funcs.looks_internally_primed(plus, 10, "+") is False
+
+
+def test_polyASite_rule_ignores_six_of_ten(monkeypatch):
+    monkeypatch.setitem(LRAA_Globals.config, "internal_priming_polyASite_rule", True)
+    plus = "C" * 10 + "ACACACACAA" + "C" * 10
+    assert Util_funcs.looks_internally_primed(plus, 10, "+") is False

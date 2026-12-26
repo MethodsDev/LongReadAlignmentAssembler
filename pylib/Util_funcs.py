@@ -719,8 +719,9 @@ def looks_internally_primed(
     `three_prime_pos` is the 1-based genomic coordinate of the 3'-most transcribed base
     -- a transcript's rend on '+' and its lend on '-', or equally a candidate PolyA
     site's coordinate. The test fires on either a diffuse A-run (>= 12 of the 20
-    downstream bases) or a hexamer of A's within the first 8, unchanged from the rule
-    that has always been applied at transcript filtering.
+    downstream bases) or a hexamer of A's within the first 8, and, with
+    internal_priming_polyASite_rule (default on), also on >= 7 A's or an A-hexamer within
+    the first 10 (the PolyASite atlas's filter).
 
     Single definition, called from two stages: the PolyA candidate gate in
     Splice_graph._incorporate_PolyA_objects, which stops an A-rich read-derived
@@ -754,10 +755,24 @@ def looks_internally_primed(
         extracted_long_sequence[-8:] if strand == "-" else extracted_long_sequence[0:8]
     )
 
-    return (
+    if (
         extracted_long_sequence.count(target_base) >= 12
         or target_polyA_motif in extracted_short_sequence
-    )
+    ):
+        return True
+
+    # internal_priming_polyASite_rule: also the PolyASite atlas's own internal-priming
+    # filter, >= 7 A's or an A-hexamer within the first 10 downstream bases.
+    if LRAA_Globals.config.get("internal_priming_polyASite_rule", True):
+        first_ten = (
+            extracted_long_sequence[-10:]
+            if strand == "-"
+            else extracted_long_sequence[0:10]
+        )
+        if first_ten.count(target_base) >= 7 or target_polyA_motif in first_ten:
+            return True
+
+    return False
 
 
 def downstream_A_count(contig_seq_str, three_prime_pos, strand, length=10):
