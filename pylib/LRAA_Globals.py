@@ -420,10 +420,10 @@ config = {
     # True: everywhere; "in_introns": only for ends inside an intron (see the next key),
     # elsewhere unspliced ends count freely; False: never required.
     "ME_graph_unspliced_ends_require_spliced_end": "in_introns",
-    # With "in_introns" above, which introns: "annotated" (guide/reference introns on the
-    # strand, minus bases inside any guide exon) or "annotated_and_reads" (also the
-    # introns of spliced reads with at least min_intron_support reads).
-    "ME_graph_unspliced_ends_intron_source": "annotated",
+    # With "in_introns" above, which introns: "annotated_and_reads" (default: guide/reference introns on the
+    # strand, minus bases inside any guide exon, plus the introns of spliced reads with at least
+    # min_intron_support reads, i.e. those the ME pass builds isoforms from) or "annotated" (guide introns only).
+    "ME_graph_unspliced_ends_intron_source": "annotated_and_reads",
     # With the key above: how unspliced reads' 5' ends count toward ME graph TSS sites.
     # True: like spliced reads' (they can make a site); False: not at all;
     # "support_only": TSS sites are called from spliced reads alone, then unspliced 5'
