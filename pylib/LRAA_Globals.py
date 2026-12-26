@@ -614,7 +614,8 @@ config = {
     # full length (TSS and PolyA) first, then the most such reads, then all reads.
     # Restored models are tagged cell_type_intron_kept.
     # The eval log (site_cell_clusters_eval_log) writes INTRON_CLUSTER_EVAL lines.
-    "intron_cell_clusters_guarantee": False,
+    # On by default; it acts only when site_cell_clusters_tsv is given.
+    "intron_cell_clusters_guarantee": True,
     "intron_cell_clusters_min_reads": 5,
     "intron_cell_clusters_min_cells": 5,
     "intron_cell_clusters_min_dpsi": 0.2,

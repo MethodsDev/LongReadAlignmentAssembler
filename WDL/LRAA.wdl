@@ -393,7 +393,10 @@ workflow LRAA_wf {
         # With cell_clusters_tsv, discovery also prunes TSS and PolyA sites cell-type
         # aware (LRAA config site_cell_clusters_tsv): a site failing the support fraction
         # on the pooled reads is kept when it passes within one cluster's reads (a TSS
-        # must carry the cap signature).
+        # must carry the cap signature). Isoform filtering also puts back the best
+        # model carrying an intron one cluster uses much more than the other cells,
+        # when the kept models leave that cluster's reads through it unexplained
+        # (LRAA config intron_cell_clusters_guarantee, on by default).
         Boolean cluster_aware_site_pruning = true
         # Also write one bam per cell cluster (the input bam split by each read's cell
         # barcode), for viewing reads by cluster or running LRAA on one cluster. Needs
