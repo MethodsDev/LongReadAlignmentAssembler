@@ -588,7 +588,8 @@ config = {
     "site_cell_clusters_eval_log": False,
     "site_cell_clusters_min_confidence_z": 3.09,  # one-sided, ~0.001
     "site_cell_clusters_min_cells": 5,
-    "site_cell_clusters_rescue_PolyA": False,
+    # on by default, like the TSS rescue; acts only when site_cell_clusters_tsv is given
+    "site_cell_clusters_rescue_PolyA": True,
     "site_cell_clusters_PolyA_max_downstream_A": 5,  # of the 10 bases 3' of the site
     # Cell-type aware isoform reprieve (with site_cell_clusters_tsv): a spliced model cut
     # by filter_isoforms_by_min_isoform_fraction only for its low share of the pooled
@@ -599,7 +600,8 @@ config = {
     # Wilson lower bound (z = site_cell_clusters_min_confidence_z, on the weights'
     # effective sample size) >= the pooled minimum (min_isoform_fraction /
     # min_frac_gene_unique_reads). Named in the GTF as isoform_cluster_kept.
-    "isoform_cell_clusters_reprieve": False,
+    # On by default; acts only when site_cell_clusters_tsv is given.
+    "isoform_cell_clusters_reprieve": True,
     # Cell-type specific introns (with site_cell_clusters_tsv; CellTypeIntrons.py): after
     # the draft quant, an intron is flagged when some cell cluster uses it much more than
     # the remaining cells, as a PSI against the introns sharing its donor or acceptor:
