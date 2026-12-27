@@ -98,20 +98,41 @@ def test_mismatched_table_stops_the_run():
 
 
 def test_a_ten_percent_share_on_few_reads_is_not_enough_but_on_many_is():
-    # 6 of 60 reads (10%) could be chance at the default z; 60 of 600 cannot
-    main = _site(10, 1000, {"5": 54.0})
-    minor = _site(990, 50, {"5": 6.0})
+    # 6 of 20 reads (30%) could be chance against a 20% fraction at the default z;
+    # 60 of 200 cannot (the remaining cells use the site at 1%)
+    main = _site(10, 1000, {"5": 14.0, "2": 990.0})
+    minor = _site(990, 50, {"5": 6.0, "2": 10.0})
+    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.2, 5) == []
+    main.cluster_support = {"5": 140.0, "2": 990.0}
+    minor.cluster_support = {"5": 60.0, "2": 10.0}
+    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.2, 5) == ["5"]
+
+
+def test_a_site_with_the_same_share_in_every_cluster_is_not_cluster_specific():
+    # 8% everywhere, but over many reads the bound clears 5% in each cluster:
+    # without the comparison with the rest, every cluster would keep it
+    main = _site(10, 10000, {"1": 4600.0, "2": 4600.0, "3": 4600.0})
+    minor = _site(990, 1200, {"1": 400.0, "2": 400.0, "3": 400.0})
     assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.05, 5) == []
-    main.cluster_support, minor.cluster_support = {"5": 540.0}, {"5": 60.0}
-    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.05, 5) == ["5"]
+
+
+def test_a_share_only_a_little_above_the_rest_is_not_enough():
+    # 25% in cluster 1 vs 10% in the rest: confident, but under the 0.2 difference
+    main = _site(10, 10000, {"1": 750.0, "2": 9000.0})
+    minor = _site(990, 1250, {"1": 250.0, "2": 1000.0})
+    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.05, 5) == []
+    minor.cluster_support = {"1": 500.0, "2": 1000.0}  # 40% vs 10%
+    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.05, 5) == ["1"]
 
 
 def test_the_bound_uses_raw_reads_not_depth_weights():
-    # weights (1/p >= 1) make 6 reads look like 60; the raw count decides
-    main = _site(10, 1000, {"5": 540.0})
-    minor = _site(990, 50, {"5": 60.0})
-    main.cluster_reads, minor.cluster_reads = {"5": 54.0}, {"5": 6.0}
-    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.05, 5) == []
+    # weights (1/p >= 1) make 6 of 20 reads look like 60 of 200; the raw count decides
+    main = _site(10, 1000, {"5": 140.0, "2": 990.0})
+    minor = _site(990, 50, {"5": 60.0, "2": 10.0})
+    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.2, 5) == ["5"]
+    main.cluster_reads = {"5": 14.0, "2": 990.0}
+    minor.cluster_reads = {"5": 6.0, "2": 10.0}
+    assert SiteClusters.kept_by_clusters(minor, [main, minor], 0.2, 5) == []
 
 
 def test_counter_keeps_weight_and_reads():
@@ -226,12 +247,20 @@ def test_no_full_bam_means_no_exact_counts(monkeypatch):
 def test_exact_counts_need_enough_cells(monkeypatch):
     major = TSS("chrT", 1000, 1000, "+", 1000)
     minor = TSS("chrT", 2000, 2000, "+", 30)
-    major.cluster_exact = {"1": (40, 30)}
-    minor.cluster_exact = {"1": (60, 3)}  # 60 reads, but from 3 cells
+    major.cluster_exact = {"1": (40, 30), "2": (500, 200)}
+    minor.cluster_exact = {"1": (60, 3), "2": (5, 5)}  # 60 reads, but from 3 cells
     monkeypatch.setitem(LRAA_Globals.config, "site_cell_clusters_min_cells", 5)
     assert SiteClusters.kept_by_clusters(minor, [major, minor], 0.05, 5, z=3.09) == []
-    minor.cluster_exact = {"1": (60, 12)}
+    minor.cluster_exact = {"1": (60, 12), "2": (5, 5)}
     assert SiteClusters.kept_by_clusters(minor, [major, minor], 0.05, 5, z=3.09) == ["1"]
+
+
+def test_with_no_other_clustered_cells_nothing_is_cluster_specific(monkeypatch):
+    major = TSS("chrT", 1000, 1000, "+", 1000)
+    minor = TSS("chrT", 2000, 2000, "+", 30)
+    major.cluster_exact = {"1": (40, 30)}
+    minor.cluster_exact = {"1": (60, 12)}
+    assert SiteClusters.kept_by_clusters(minor, [major, minor], 0.05, 5, z=3.09) == []
 
 
 def test_downstream_A_count_both_strands():

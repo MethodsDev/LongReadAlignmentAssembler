@@ -567,10 +567,13 @@ config = {
     # min_alignments_define_{TSS,polyA}_site reads from at least
     # site_cell_clusters_min_cells cells, and a Wilson lower bound (z =
     # site_cell_clusters_min_confidence_z) of its share of the cluster's site reads in
-    # the gene of at least the same fraction. The bound and the cell floor stop chance:
-    # with many clusters a site just under the fraction passes in some small cluster by
-    # sampling alone, and a few cells' reads are not independent evidence (shuffled
-    # cell labels test both). A TSS kept this way must also carry the cap signature
+    # the gene of at least the same fraction; that share must also be at least
+    # site_cell_clusters_min_dshare above the site's share in the remaining clustered
+    # cells, with the bounds separating (cluster lower > rest upper), as the intron
+    # guarantee judges introns. The comparison with the rest and the cell floor stop
+    # chance: with many clusters a site just under the fraction everywhere passes in
+    # some cluster by sampling alone, and a few cells' reads are not independent
+    # evidence (shuffled cell labels test both). A TSS kept this way must also carry the cap signature
     # (prune_uncapped_alt_TSS's test; none where the library shows no signature). A
     # PolyA site is considered only with site_cell_clusters_rescue_PolyA, and not with
     # more than site_cell_clusters_PolyA_max_downstream_A A's in the 10 genomic bases
@@ -588,6 +591,8 @@ config = {
     "site_cell_clusters_eval_log": False,
     "site_cell_clusters_min_confidence_z": 3.09,  # one-sided, ~0.001
     "site_cell_clusters_min_cells": 5,
+    # share in the cluster minus share in the remaining cells (as intron_cell_clusters_min_dpsi)
+    "site_cell_clusters_min_dshare": 0.2,
     # on by default, like the TSS rescue; acts only when site_cell_clusters_tsv is given
     "site_cell_clusters_rescue_PolyA": True,
     "site_cell_clusters_PolyA_max_downstream_A": 5,  # of the 10 bases 3' of the site

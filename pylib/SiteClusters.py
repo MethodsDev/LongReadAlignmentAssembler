@@ -241,47 +241,82 @@ def wilson_lower_bound(n, N, z):
     return (c - r) / d
 
 
-def kept_by_clusters(site, sites, min_frac, min_reads, z=None):
-    """Clusters within whose reads `site` holds >= min_frac of the gene's site reads
-    (over `sites`, the component's sites of the same kind) with confidence: on raw read
-    counts n of N, n >= min_reads and the Wilson lower bound at z
-    (site_cell_clusters_min_confidence_z) >= min_frac.
+def wilson_upper_bound(n, N, z):
+    """One-sided upper confidence bound of the proportion n / N (Wilson score)."""
+    if N <= 0:
+        return 1.0
+    return 1.0 - wilson_lower_bound(max(0.0, N - n), N, z)
 
-    The bound is what stops chance: with 14 clusters, a site a little under the pooled
-    fraction reaches it in some small cluster by sampling alone, and a plain share test
-    kept as many sites with shuffled cell labels as with the real ones (chr22, PBMC)."""
+
+def site_cluster_passes(n, N, n_rest, N_rest, min_frac, z, min_dshare):
+    """The site test in one cluster: the site holds n of the cluster's N site reads in
+    the gene and n_rest of the remaining clustered cells' N_rest. It passes when its
+    share in the cluster reaches min_frac with confidence (Wilson lower bound at z), is
+    at least min_dshare above its share in the remaining cells, and the bounds separate
+    (cluster lower > rest upper), as the intron guarantee judges introns."""
+    if N <= 0 or N_rest <= 0:
+        return False
+    lo_c = wilson_lower_bound(n, N, z)
+    if lo_c < min_frac:
+        return False
+    share_c = min(1.0, n / N)
+    share_r = min(1.0, max(0.0, n_rest) / N_rest)
+    if share_c - share_r < min_dshare:
+        return False
+    return lo_c > wilson_upper_bound(max(0.0, n_rest), N_rest, z)
+
+
+def kept_by_clusters(site, sites, min_frac, min_reads, z=None):
+    """Clusters in which `site` is cluster-specific: within the cluster's reads it holds
+    >= min_frac of the gene's site reads (over `sites`, the component's sites of the
+    same kind) with confidence, and clearly more than within the remaining clustered
+    cells (site_cluster_passes; site_cell_clusters_min_dshare). On raw read counts n of
+    N, with n >= min_reads.
+
+    The bound alone does not stop chance: with 14 clusters a site a little under the
+    fraction everywhere passes in some cluster by sampling alone, and shuffled cell
+    labels kept about half as many sites as the real ones (chr19, PBMC). Comparing the
+    cluster with the rest asks for what the rescue is for: a site used in one cell type
+    and diluted by the others."""
+    cfg = LRAA_Globals.config
     if z is None:
-        z = LRAA_Globals.config.get("site_cell_clusters_min_confidence_z", 3.09)
+        z = cfg.get("site_cell_clusters_min_confidence_z", 3.09)
+    min_dshare = cfg.get("site_cell_clusters_min_dshare", 0.2)
     exact = getattr(site, "cluster_exact", None)
     if exact is not None:
         # exact full-bam counts (count_exact): also needs min_cells distinct cells in
         # the cluster, since one cell's reads are not independent evidence
-        min_cells = LRAA_Globals.config.get("site_cell_clusters_min_cells", 5)
-        kept = []
-        for cluster, (n, n_cells) in exact.items():
-            if n < min_reads or n_cells < min_cells:
-                continue
-            denom = sum(
-                (getattr(s, "cluster_exact", None) or {}).get(cluster, (0, 0))[0]
-                for s in sites
-            )
-            if denom > 0 and wilson_lower_bound(n, denom, z) >= min_frac:
-                kept.append(cluster)
-        return sorted(kept, key=lambda c: (len(c), c))
-    own = getattr(site, "cluster_reads", None)
-    if own is None:  # supports set without raw counts (tests, older callers)
-        own = getattr(site, "cluster_support", None)
-        attr = "cluster_support"
+        min_cells = cfg.get("site_cell_clusters_min_cells", 5)
+        own = {c: nc[0] for c, nc in exact.items()}
+        cells = {c: nc[1] for c, nc in exact.items()}
+        tot = defaultdict(float)
+        for s in sites:
+            for c, (n, _) in (getattr(s, "cluster_exact", None) or {}).items():
+                tot[c] += n
     else:
-        attr = "cluster_reads"
+        own = getattr(site, "cluster_reads", None)
+        if own is None:  # supports set without raw counts (tests, older callers)
+            own = getattr(site, "cluster_support", None)
+            attr = "cluster_support"
+        else:
+            attr = "cluster_reads"
+        cells = None
+        tot = defaultdict(float)
+        for s in sites:
+            for c, n in (getattr(s, attr, None) or {}).items():
+                tot[c] += n
     if not own:
         return []
+    n_all = sum(own.values())
+    N_all = sum(tot.values())
     kept = []
     for cluster, n in own.items():
         if n < min_reads:
             continue
-        denom = sum((getattr(s, attr, None) or {}).get(cluster, 0.0) for s in sites)
-        if denom > 0 and wilson_lower_bound(n, denom, z) >= min_frac:
+        if cells is not None and cells[cluster] < min_cells:
+            continue
+        N = tot.get(cluster, 0.0)
+        if site_cluster_passes(n, N, n_all - n, N_all - N, min_frac, z, min_dshare):
             kept.append(cluster)
     return sorted(kept, key=lambda c: (len(c), c))
 

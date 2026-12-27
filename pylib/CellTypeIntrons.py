@@ -42,9 +42,7 @@ READS, WEIGHT, WEIGHT2, CELLS = 0, 1, 2, 3
 
 def wilson_upper_bound(n, N, z):
     """One-sided upper confidence bound of the proportion n / N (Wilson score)."""
-    if N <= 0:
-        return 1.0
-    return 1.0 - SiteClusters.wilson_lower_bound(max(0.0, N - n), N, z)
+    return SiteClusters.wilson_upper_bound(n, N, z)
 
 
 def mp_introns(mp, splice_graph):
