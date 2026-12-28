@@ -10,7 +10,7 @@ junction is not lost, or left only to fragments.
 
 Counting uses the draft quant's multipaths (the coverage-normalized reads with their
 weights). Shares are weighted; confidence bounds use the weights' effective sample
-size, (sum w)^2 / sum w^2, as the isoform reprieve does (SiteClusters).
+size, (sum w)^2 / sum w^2.
 """
 
 import logging

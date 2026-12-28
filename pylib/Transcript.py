@@ -180,15 +180,6 @@ class Transcript(GenomeFeature):
                 self._meta = dict()
             self._meta[f"{kind}_cluster_kept"] = ",".join(clusters)
 
-    def record_cluster_kept_isoform(self, clusters):
-        """Name in the GTF the cell clusters whose reads kept this model through the
-        isoform-fraction filter (isoform_cell_clusters_reprieve; attribute
-        isoform_cluster_kept)."""
-        if clusters:
-            if self._meta is None:
-                self._meta = dict()
-            self._meta["isoform_cluster_kept"] = ",".join(clusters)
-
     def record_cell_type_intron(self, intron, clusters):
         """Name in the GTF the cell-type specific intron (and its enriched clusters) this
         model was kept for (intron_cell_clusters_guarantee; attribute

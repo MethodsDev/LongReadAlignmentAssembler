@@ -607,19 +607,6 @@ config = {
     # on by default, like the TSS rescue; acts only when site_cell_clusters_tsv is given
     "site_cell_clusters_rescue_PolyA": True,
     "site_cell_clusters_PolyA_max_downstream_A": 5,  # of the 10 bases 3' of the site
-    # Cell-type aware isoform reprieve (with site_cell_clusters_tsv): a spliced model cut
-    # by filter_isoforms_by_min_isoform_fraction only for its low share of the pooled
-    # gene reads (not by the novel-isoform read floors) is kept when, in some cluster, it
-    # has >= isoform_cell_clusters_min_reads uniquely assignable reads from >=
-    # isoform_cell_clusters_min_cells cells, and its weighted share of the cluster's
-    # gene reads is >= isoform_cell_clusters_min_enrichment x its pooled share with a
-    # Wilson lower bound (z = site_cell_clusters_min_confidence_z, on the weights'
-    # effective sample size) >= the pooled minimum (min_isoform_fraction /
-    # min_frac_gene_unique_reads). With isoform_cell_clusters_require_above_rest that
-    # lower bound must also exceed the Wilson upper bound of its share in the remaining
-    # clustered cells. Named in the GTF as isoform_cluster_kept.
-    # On by default; acts only when site_cell_clusters_tsv is given.
-    "isoform_cell_clusters_reprieve": True,
     # Cell-type specific introns (with site_cell_clusters_tsv; CellTypeIntrons.py): after
     # the draft quant, an intron is flagged when some cell cluster uses it much more than
     # the remaining cells, as a PSI against the introns sharing its donor or acceptor:
@@ -644,10 +631,6 @@ config = {
     # 'unexplained' (above) or 'best_carrier': the best pre-filter carrier by unique
     # reads from the enriched clusters, then full length, comes back if filtered.
     "intron_cell_clusters_restore_rule": "unexplained",
-    "isoform_cell_clusters_min_reads": 5,
-    "isoform_cell_clusters_min_cells": 5,
-    "isoform_cell_clusters_min_enrichment": 2.0,
-    "isoform_cell_clusters_require_above_rest": True,
     "min_new_TSS_capped_reads": 2,
     "protect_capped_alt_TSS": True,
     "TSS_cap_G_baseline": "auto",

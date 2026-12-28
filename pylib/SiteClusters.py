@@ -321,7 +321,7 @@ def kept_by_clusters(site, sites, min_frac, min_reads, z=None):
     return sorted(kept, key=lambda c: (len(c), c))
 
 
-# --- cell-type aware isoform reprieve (isoform_cell_clusters_reprieve) ---------------
+# --- per-cluster read tally (CellTypeIntrons) ---
 
 
 def mp_cluster_tally(mp, clusters, cache):
@@ -347,85 +347,3 @@ def mp_cluster_tally(mp, clusters, cache):
         v[3].add(barcode)
     cache[key] = t
     return t
-
-
-def gene_cluster_totals(frac_read_assignments, clusters, cache):
-    """{cluster: [reads, weight, weight^2]} over all of a gene's reads (every multipath
-    any of its isoforms can take, once)."""
-    tot = dict()
-    seen = set()
-    for mp_to_frac in frac_read_assignments.values():
-        for mp in mp_to_frac:
-            if id(mp) in seen:
-                continue
-            seen.add(id(mp))
-            for c, v in mp_cluster_tally(mp, clusters, cache).items():
-                g = tot.setdefault(c, [0, 0.0, 0.0])
-                g[0] += v[0]
-                g[1] += v[1]
-                g[2] += v[2]
-    return tot
-
-
-def isoform_unique_cluster_support(transcript_id, frac_read_assignments, n_compat, clusters, cache):
-    """{cluster: (reads, weight, cells)} over the reads that can be assigned ONLY to this
-    isoform (n_compat == 1, as TranscriptFiltering counts unique reads)."""
-    own = dict()
-    for mp in frac_read_assignments[transcript_id]:
-        if n_compat[mp] != 1:
-            continue
-        for c, v in mp_cluster_tally(mp, clusters, cache).items():
-            o = own.setdefault(c, [0, 0.0, set()])
-            o[0] += v[0]
-            o[1] += v[1]
-            o[2] |= v[3]
-    return {c: (o[0], o[1], len(o[2])) for c, o in own.items()}
-
-
-def isoform_kept_by_clusters(own, gene_tot, pooled_share, min_frac):
-    """Clusters in which an isoform cut for low pooled share is well supported:
-    >= isoform_cell_clusters_min_reads unique reads from >= isoform_cell_clusters_min_cells
-    cells, a weighted unique share of the cluster's gene reads whose Wilson lower bound
-    (z = site_cell_clusters_min_confidence_z) is >= min_frac, and that share >=
-    isoform_cell_clusters_min_enrichment x the pooled share.
-    With isoform_cell_clusters_require_above_rest, that lower bound must also lie above
-    the Wilson upper bound of the isoform's share in the remaining clustered cells, as
-    site_cluster_passes and the intron guarantee require: the ratio alone can be
-    sampling noise.
-
-    The share is weighted (unbiased under coverage normalization, like the pooled
-    rule's); the bound's sample size is the weights' effective size, (sum w)^2 / sum w^2
-    over the cluster's gene reads, since a heavily weighted read is one observation."""
-    cfg = LRAA_Globals.config
-    min_reads = cfg.get("isoform_cell_clusters_min_reads", 5)
-    min_cells = cfg.get("isoform_cell_clusters_min_cells", 5)
-    enrich = cfg.get("isoform_cell_clusters_min_enrichment", 2.0)
-    z = cfg.get("site_cell_clusters_min_confidence_z", 3.09)
-    above_rest = cfg.get("isoform_cell_clusters_require_above_rest", True)
-    own_w = sum(o[1] for o in own.values())
-    tot_w = sum(g[1] for g in gene_tot.values())
-    tot_w2 = sum(g[2] for g in gene_tot.values())
-    kept = []
-    for c, (n, w, cells) in own.items():
-        if n < min_reads or cells < min_cells:
-            continue
-        g = gene_tot.get(c)
-        if not g or g[1] <= 0 or g[2] <= 0:
-            continue
-        share = w / g[1]
-        n_eff = g[1] * g[1] / g[2]
-        if share < enrich * pooled_share:
-            continue
-        lower = wilson_lower_bound(share * n_eff, n_eff, z)
-        if lower < min_frac:
-            continue
-        if above_rest:
-            rest_w, rest_w2 = tot_w - g[1], tot_w2 - g[2]
-            if rest_w <= 0 or rest_w2 <= 0:
-                continue  # no other cells to compare with
-            rest_eff = rest_w * rest_w / rest_w2
-            rest_share = min(1.0, max(0.0, own_w - w) / rest_w)
-            if lower <= wilson_upper_bound(rest_share * rest_eff, rest_eff, z):
-                continue
-        kept.append(c)
-    return sorted(kept, key=lambda c: (len(c), c))
