@@ -393,7 +393,7 @@ config = {
     # reaches the combined graph: no sites, no segment cuts, no competition for reads in
     # the draft quant. SE models that overlap no ME model, or overlap a single-exon input
     # (reference) transcript, are exempt. 0 disables.
-    "min_SE_to_overlapping_ME_support_ratio": 0,
+    "min_SE_to_overlapping_ME_support_ratio": 0.05,
     # Instead of building the combined graph from all reads, keep the ME pass's graph
     # and layer the SE models (and, ref-guided, the reference transcripts) into it:
     # their ends fracture the graph, single-exon spans get exon nodes where none
@@ -403,7 +403,7 @@ config = {
     # support and verdicts stand as they are; nothing is re-called or re-filtered.
     # A site from the SE pass alone ends unspliced paths only. All reads are then
     # assigned paths in that graph. Takes precedence over combined_graph_fixed_sites.
-    "combined_graph_reuse_ME_graph": False,
+    "combined_graph_reuse_ME_graph": True,
     # With combined_graph_reuse_ME_graph: an SE-only PolyA site may also end spliced
     # paths when a spliced model ends within max_dist_between_alt_polyA_sites / 2 of it
     # and an unspliced model ending there lies inside that model's terminal exon (the

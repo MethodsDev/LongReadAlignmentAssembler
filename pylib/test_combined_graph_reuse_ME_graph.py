@@ -79,8 +79,8 @@ def _node_at(sg, cls, pos):
     )
 
 
-def test_option_default_off():
-    assert LRAA_Globals.config["combined_graph_reuse_ME_graph"] is False
+def test_option_default_on():
+    assert LRAA_Globals.config["combined_graph_reuse_ME_graph"] is True
     assert Splice_graph()._SE_only_site_ids == set()
 
 

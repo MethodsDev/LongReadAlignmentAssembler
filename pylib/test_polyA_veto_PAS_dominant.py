@@ -270,6 +270,9 @@ def test_spared_reason_survives_lightening_before_the_gtf_is_written():
         def get_simple_path(self):
             return ["E:1", site.get_id()]
 
+        def get_read_weight(self):
+            return 1.0
+
     t = MultiPath.MultiPath.toTranscript(_MP())
     t.set_gene_id("g1")
     t.set_transcript_id("t1")
