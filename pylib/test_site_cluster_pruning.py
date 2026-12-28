@@ -349,3 +349,28 @@ def test_isoform_reprieve_ignores_shared_reads(monkeypatch):
     n_compat[mp_minor] = 2  # assignable to another isoform too: not unique
     own = SiteClusters.isoform_unique_cluster_support("minor", fra, n_compat, clusters, {})
     assert own == {}
+
+
+def test_isoform_reprieve_must_separate_from_the_remaining_cells(monkeypatch):
+    """2x enriched and above the pooled minimum in the cluster is not enough when the
+    share there and in the remaining cells could be the same."""
+    monkeypatch.setitem(LRAA_Globals.config, "site_cell_clusters_min_confidence_z", 3.09)
+    key = "isoform_cell_clusters_require_above_rest"
+    # cluster 1: 8 of 40 reads; the rest: 10 of 200 (pooled 7.5%)
+    own = {"1": (8, 8.0, 8), "2": (10, 10.0, 10)}
+    tot = {"1": [40, 40.0, 40.0], "2": [200, 200.0, 200.0]}
+    monkeypatch.setitem(LRAA_Globals.config, key, False)
+    assert SiteClusters.isoform_kept_by_clusters(own, tot, 0.075, 0.01) == ["1"]
+    monkeypatch.setitem(LRAA_Globals.config, key, True)
+    assert SiteClusters.isoform_kept_by_clusters(own, tot, 0.075, 0.01) == []
+    # the same shares on ten times the reads separate
+    own = {"1": (80, 80.0, 80), "2": (100, 100.0, 100)}
+    tot = {"1": [400, 400.0, 400.0], "2": [2000, 2000.0, 2000.0]}
+    assert SiteClusters.isoform_kept_by_clusters(own, tot, 0.075, 0.01) == ["1"]
+    # ten times the weight on the same reads is not ten times the evidence
+    own = {"1": (8, 80.0, 8), "2": (10, 100.0, 10)}
+    tot = {"1": [40, 400.0, 4000.0], "2": [200, 2000.0, 20000.0]}
+    assert SiteClusters.isoform_kept_by_clusters(own, tot, 0.075, 0.01) == []
+    # nothing to compare with
+    assert SiteClusters.isoform_kept_by_clusters(
+        {"1": (80, 80.0, 80)}, {"1": [400, 400.0, 400.0]}, 0.075, 0.01) == []

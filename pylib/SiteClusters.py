@@ -388,6 +388,10 @@ def isoform_kept_by_clusters(own, gene_tot, pooled_share, min_frac):
     cells, a weighted unique share of the cluster's gene reads whose Wilson lower bound
     (z = site_cell_clusters_min_confidence_z) is >= min_frac, and that share >=
     isoform_cell_clusters_min_enrichment x the pooled share.
+    With isoform_cell_clusters_require_above_rest, that lower bound must also lie above
+    the Wilson upper bound of the isoform's share in the remaining clustered cells, as
+    site_cluster_passes and the intron guarantee require: the ratio alone can be
+    sampling noise.
 
     The share is weighted (unbiased under coverage normalization, like the pooled
     rule's); the bound's sample size is the weights' effective size, (sum w)^2 / sum w^2
@@ -397,6 +401,10 @@ def isoform_kept_by_clusters(own, gene_tot, pooled_share, min_frac):
     min_cells = cfg.get("isoform_cell_clusters_min_cells", 5)
     enrich = cfg.get("isoform_cell_clusters_min_enrichment", 2.0)
     z = cfg.get("site_cell_clusters_min_confidence_z", 3.09)
+    above_rest = cfg.get("isoform_cell_clusters_require_above_rest", True)
+    own_w = sum(o[1] for o in own.values())
+    tot_w = sum(g[1] for g in gene_tot.values())
+    tot_w2 = sum(g[2] for g in gene_tot.values())
     kept = []
     for c, (n, w, cells) in own.items():
         if n < min_reads or cells < min_cells:
@@ -408,6 +416,16 @@ def isoform_kept_by_clusters(own, gene_tot, pooled_share, min_frac):
         n_eff = g[1] * g[1] / g[2]
         if share < enrich * pooled_share:
             continue
-        if wilson_lower_bound(share * n_eff, n_eff, z) >= min_frac:
-            kept.append(c)
+        lower = wilson_lower_bound(share * n_eff, n_eff, z)
+        if lower < min_frac:
+            continue
+        if above_rest:
+            rest_w, rest_w2 = tot_w - g[1], tot_w2 - g[2]
+            if rest_w <= 0 or rest_w2 <= 0:
+                continue  # no other cells to compare with
+            rest_eff = rest_w * rest_w / rest_w2
+            rest_share = min(1.0, max(0.0, own_w - w) / rest_w)
+            if lower <= wilson_upper_bound(rest_share * rest_eff, rest_eff, z):
+                continue
+        kept.append(c)
     return sorted(kept, key=lambda c: (len(c), c))
