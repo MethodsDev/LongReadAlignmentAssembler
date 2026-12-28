@@ -372,17 +372,19 @@ class Splice_graph:
         self._TSS_cap_active = False
 
         # guide 5' ends, for require_cap_for_new_TSS; needed by the read pass, which
-        # runs before the guide is folded in below. Only 5' ends the guide calls a TSS
-        # (TSS "True") count: a model without one starts at a read extent, often a 5'
-        # truncation point. An LRAA gtf as the guide carries the attribute on every
-        # model; a gtf without it (a reference
-        # annotation, parsed as False) vouches for no site.
+        # runs before the guide is folded in below. An LRAA gtf as the guide carries the
+        # TSS attribute on every model, and only its TSS "True" ends count: a model
+        # without one starts at a read extent, often a 5' truncation point. A gtf without
+        # the attribute (a reference annotation) vouches for all its 5' ends.
         self._guide_TSS_positions = sorted(
             {
                 (t.get_coords()[0] if contig_strand == "+" else t.get_coords()[1])
                 for t in (input_transcripts or [])
                 if t.get_strand() == contig_strand
-                and getattr(t, "_imported_has_TSS", None) is True
+                and (
+                    getattr(t, "_imported_has_TSS", None) is True
+                    or "TSS" not in (t.get_meta() or {})
+                )
             }
         ) if not quant_mode else []
 
@@ -2020,30 +2022,54 @@ class Splice_graph:
 
     def _reject_uncapped_new_TSS(self, TSS_objs, window):
         """require_cap_for_new_TSS: drop read-defined TSSs away from every guide 5'
-        end that lack the cap signature (see LRAA_Globals)."""
+        end that lack the cap signature (see LRAA_Globals). A site with too few
+        informative reads to judge goes by require_cap_low_info_TSS."""
         cfg = LRAA_Globals.config
         guide = getattr(self, "_guide_TSS_positions", [])
+        keep_low_info = cfg.get("require_cap_low_info_TSS", "reject")
+        if keep_low_info not in ("reject", "keep"):
+            raise ValueError(
+                f"require_cap_low_info_TSS {keep_low_info!r}: reject or keep"
+            )
+        keep_low_info = keep_low_info == "keep"
         rejected = []
+        tally = defaultdict(int)
         for TSS_obj in TSS_objs:
             site = TSS_obj.get_coords()[0]
             k = bisect.bisect_left(guide, site - window)
-            if k < len(guide) and guide[k] <= site + window:
-                continue  # the guide has it
+            at_guide = k < len(guide) and guide[k] <= site + window
             informative = getattr(TSS_obj, "_cap_informative", 0)
             marked = getattr(TSS_obj, "_cap_marked", 0)
-            if (
-                informative >= cfg["min_TSS_cap_informative_reads"]
-                and marked >= cfg["min_new_TSS_capped_reads"]
+            if informative < cfg["min_TSS_cap_informative_reads"]:
+                verdict = "low_info"
+            elif (
+                marked >= cfg["min_new_TSS_capped_reads"]
                 and marked / informative >= cfg["min_TSS_cap_frac"]
             ):
-                continue
-            rejected.append(TSS_obj)
-        if rejected:
-            logger.info(
-                "[{}{}] rejected {} new TSS lacking the cap signature".format(
-                    self._contig_acc, self._contig_strand, len(rejected)
-                )
+                verdict = "capped"
+            else:
+                verdict = "uncapped"
+            keep = (
+                at_guide
+                or verdict == "capped"
+                or (verdict == "low_info" and keep_low_info)
             )
+            tally[("guide_" if at_guide else "new_") + verdict] += 1
+            logger.debug(
+                "TSS_CAP_VERDICT\t%s%s\t%d\t%s\t%.1f\t%.1f\t%.1f\t%s\t%s",
+                self._contig_acc, self._contig_strand, site,
+                "guide" if at_guide else "new", TSS_obj.get_read_support(),
+                informative, marked, verdict, "keep" if keep else "reject",
+            )
+            if not keep:
+                rejected.append(TSS_obj)
+        logger.info(
+            "[{}{}] cap required for new TSS: rejected {} of {} ({})".format(
+                self._contig_acc, self._contig_strand, len(rejected), len(TSS_objs),
+                ", ".join(f"{k}={v}" for k, v in sorted(tally.items())),
+            )
+        )
+        if rejected:
             rejected = set(rejected)
             self._TSS_objs[:] = [t for t in self._TSS_objs if t not in rejected]
 

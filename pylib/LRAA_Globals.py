@@ -550,7 +550,8 @@ config = {
     # otherwise turn every 5' truncation pile-up into a site, and a merge of such runs
     # keeps any site one of them calls. Sites the guide has were judged on all the
     # library's reads (prune_uncapped_alt_TSS there). Inactive where the library shows no
-    # cap signature, like the pruning. Only guide 5' ends with TSS "True" count.
+    # cap signature, like the pruning. The guide's 5' ends are those with TSS "True", or
+    # all of them for a gtf without the attribute (a reference annotation).
     #
     # OFF here because LRAA cannot tell a subset run from any other guided run; on, it
     # would gate every non-guide TSS of a ref-guided bulk run too. No workflow sets it
@@ -559,6 +560,10 @@ config = {
     # merged catalog TSS 867 -> 713, in CAGE 47.6 -> 59.2%, neuron "downstream TSS"
     # switch sites 13 -> 0.
     "require_cap_for_new_TSS": False,
+    # With require_cap_for_new_TSS, a new TSS with fewer than
+    # min_TSS_cap_informative_reads informative reads: "reject" (no cap evidence, no
+    # TSS) or "keep" (called without being judged).
+    "require_cap_low_info_TSS": "reject",
     #
     ## - cell-type aware TSS / PolyA site pruning (single-cell discovery)
     # Given a barcode -> cell cluster table (site_cell_clusters_tsv: tab-delimited
