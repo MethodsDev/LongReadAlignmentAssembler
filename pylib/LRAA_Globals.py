@@ -520,8 +520,14 @@ config = {
     # The baseline G count is estimated per splice graph from spliced read starts away
     # from any TSS peak (TSS_cap_G_baseline "auto", or an int). The rule switches itself
     # off where peak and non-peak starts don't differ by min_TSS_cap_signal_delta
-    # (no signature: trimmed reads, simulations, MORFs). Reads whose genomic base just
-    # 5' of the start is G are not informative (a capped read's extra G aligns there).
+    # (no signature: trimmed reads, simulations, MORFs). An untemplated G that matches the
+    # genome aligns instead of being clipped, which moves the read's start 5' by one base
+    # and hides the G: a read is capped when its visible clipped G run exceeds the
+    # baseline, uncapped when it would not even counting the genomic G's at its first
+    # aligned bases, and otherwise not informative (TSS_cap_calibration.cap_call). Before
+    # 2026-12-28 the test looked at the genomic base just 5' of the observed start,
+    # which is one base off for exactly those reads: at a TSS preceded by a genomic G
+    # the capped reads counted as uncapped.
     #
     # MEASURED, de novo, chromosome scale, off -> on (v0.46.0 branch):
     #   FTD nuclei chr19     TSS sites 983 -> 851, in CAGE 39.6 -> 47.5%; 178 lost

@@ -17,6 +17,15 @@ import Util_funcs
 import JunctionQuality
 import SiteClusters
 import statistics
+from TSS_cap_calibration import cap_call, genomic_G_run_at_start
+
+
+def _cap_counter_key(key):
+    """(run, absorb, spliced) from a TSS_cap_counter key; a (run, spliced) key (no
+    absorbable G's recorded) reads as absorb 0."""
+    if len(key) == 2:
+        return key[0], 0, key[1]
+    return key
 
 logger = logging.getLogger(__name__)
 
@@ -846,8 +855,9 @@ class Splice_graph:
         polyA_cluster_counter = SiteClusters.new_cluster_counter() if site_clusters else None
         n_site_reads_barcoded = 0
         n_site_reads_clustered = 0
-        # TSS position -> {(5' G-run length, read is spliced): weighted informative
-        # reads}; only with prune_uncapped_alt_TSS or require_cap_for_new_TSS, and only
+        # TSS position -> {(5' G-run length, absorbable genomic G's, read is spliced):
+        # weighted reads} (TSS_cap_calibration.cap_call decides which are informative);
+        # only with prune_uncapped_alt_TSS or require_cap_for_new_TSS, and only
         # in discovery: both rules decide which TSSs models may start at, and a
         # quant-only run's models are fixed, so its read assignment stays as before.
         TSS_cap_counter = (
@@ -943,11 +953,15 @@ class Splice_graph:
                     v[1] += 1
                 if TSS_cap_counter is not None:
                     G_run = pretty_alignment.get_five_prime_G_run()
-                    if G_run is not None and not self._genomic_G_upstream_of_TSS(
-                        TSS_pos, contig_strand
-                    ):
+                    if G_run is not None:
                         TSS_cap_counter[TSS_pos][
-                            (min(G_run, 8), pretty_alignment.has_introns())
+                            (
+                                min(G_run, 8),
+                                genomic_G_run_at_start(
+                                    self._contig_seq_str, TSS_pos, contig_strand == "+"
+                                ),
+                                pretty_alignment.has_introns(),
+                            )
                         ] += read_weight
                 if TSS_reads_ofh is not None:
                     print(
@@ -1747,18 +1761,6 @@ class Splice_graph:
     # _calibrate_TSS_cap_signature
     _TSS_cap_calibration = dict()
 
-    def _genomic_G_upstream_of_TSS(self, TSS_pos, contig_strand):
-        """Is the genomic base just 5' of a TSS (transcript strand) a G?
-
-        A capped read's extra G then matches the genome and aligns, so the read shows
-        no cap signature and is not informative for it.
-        """
-        if contig_strand == "+":
-            i = TSS_pos - 2
-            return 0 <= i < self._contig_seq_len and self._contig_seq_str[i] in "Gg"
-        i = TSS_pos  # genomic TSS_pos + 1, 0-based
-        return 0 <= i < self._contig_seq_len and self._contig_seq_str[i] in "Cc"
-
     def _calibrate_TSS_cap_signature(self, TSS_cap_counter, peak_positions, window):
         """Baseline G count and whether this library shows the cap signature.
 
@@ -1794,16 +1796,23 @@ class Splice_graph:
             k = bisect.bisect_left(peaks, pos - window)
             return k < len(peaks) and peaks[k] <= pos + window
 
-        at_peak = defaultdict(float)
+        at_peak = defaultdict(float)  # (run, absorb) -> weighted spliced starts
         off_peak = defaultdict(float)
         for pos, runs in TSS_cap_counter.items():
             dest = at_peak if near_peak(pos) else off_peak
-            for (run, spliced), w in runs.items():
+            for key, w in runs.items():
+                run, absorb, spliced = _cap_counter_key(key)
                 if spliced:
-                    dest[run] += w
+                    dest[(run, absorb)] += w
 
-        n_off = sum(off_peak.values())
-        n_at = sum(at_peak.values())
+        # starts with no absorbable G show their whole run: they set the baseline and
+        # the read floors
+        clear_off = defaultdict(float)
+        for (run, absorb), w in off_peak.items():
+            if absorb == 0:
+                clear_off[run] += w
+        n_off = sum(clear_off.values())
+        n_at = sum(w for (run, absorb), w in at_peak.items() if absorb == 0)
 
         cache_key = (self._contig_acc, self._contig_strand)
         fixed_baseline = cfg.get("TSS_cap_G_baseline", "auto")
@@ -1824,14 +1833,20 @@ class Splice_graph:
         if baseline == "auto" or baseline is None:
             if n_off <= 0:
                 return None, False, dict(n_peak=n_at, n_off_peak=n_off)
-            baseline = max(off_peak.items(), key=lambda x: (x[1], -x[0]))[0]
+            baseline = max(clear_off.items(), key=lambda x: (x[1], -x[0]))[0]
         baseline = int(baseline)
 
-        def capped_frac(d, n):
-            return sum(w for run, w in d.items() if run > baseline) / n if n > 0 else 0.0
+        def capped_frac(d):
+            n = marked = 0.0
+            for (run, absorb), w in d.items():
+                c = cap_call(run, absorb, baseline)
+                if c is not None:
+                    n += w
+                    marked += w if c else 0.0
+            return marked / n if n > 0 else 0.0
 
-        frac_at = capped_frac(at_peak, n_at)
-        frac_off = capped_frac(off_peak, n_off)
+        frac_at = capped_frac(at_peak)
+        frac_off = capped_frac(off_peak)
 
         # per-peak capped fractions
         positions = sorted(TSS_cap_counter.keys())
@@ -1841,10 +1856,12 @@ class Splice_graph:
             hi = bisect.bisect_right(positions, site + window)
             n = marked = 0.0
             for pos in positions[lo:hi]:
-                for (run, spliced), w in TSS_cap_counter[pos].items():
-                    if spliced:
+                for key, w in TSS_cap_counter[pos].items():
+                    run, absorb, spliced = _cap_counter_key(key)
+                    c = cap_call(run, absorb, baseline) if spliced else None
+                    if c is not None:
                         n += w
-                        if run > baseline:
+                        if c:
                             marked += w
             if n >= cfg["min_TSS_cap_calibration_peak_reads"]:
                 peak_fracs.append(marked / n)
@@ -1988,9 +2005,13 @@ class Splice_graph:
             informative = 0.0
             marked = 0.0
             for pos in positions[lo:hi]:
-                for (run, _spliced), w in TSS_cap_counter[pos].items():
+                for key, w in TSS_cap_counter[pos].items():
+                    run, absorb, _spliced = _cap_counter_key(key)
+                    c = cap_call(run, absorb, baseline)
+                    if c is None:
+                        continue
                     informative += w
-                    if run > baseline:
+                    if c:
                         marked += w
             TSS_obj.set_cap_counts(informative, marked)
 

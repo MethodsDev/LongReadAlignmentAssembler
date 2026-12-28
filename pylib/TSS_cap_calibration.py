@@ -19,8 +19,8 @@ Read-level rules are Splice_graph's and Pretty_alignment's: the transcribed stra
 (Util_funcs.transcribed_strand), the 5' G run read from the clip before the
 untemplated-G strip, a read's 5' end is trusted (taken as the first base of its molecule --
 a real molecule end, not necessarily a TSS) only if what is left of its 5' clip is within
-max_soft_clip_at_TSS (five_prime_clip), and a read whose genomic base just 5' of its start is
-G carries no cap information. Peaks are called as a graph build calls them
+max_soft_clip_at_TSS (five_prime_clip), and whether a read carries cap information depends
+on the genomic G's at its first aligned bases, where an untemplated G aligns (cap_call). Peaks are called as a graph build calls them
 (aggregate_sites_within_window, filter_non_peaky_positions); only spliced reads enter
 the statistics, as in _calibrate_TSS_cap_signature.
 """
@@ -41,6 +41,54 @@ import Util_funcs
 logger = logging.getLogger(__name__)
 
 MAX_G_RUN = 8  # as Splice_graph's TSS_cap_counter
+
+# A read start is recorded as (G run, absorbable G's). The G run is the visible G run of
+# its 5' soft clip. The absorbable G's are the genomic G's (transcript strand) at its
+# first aligned bases, at most MAX_ABSORB: an untemplated G that matches the genome is
+# aligned, not clipped, so the read's start moves 5' by one base and its visible run is
+# one shorter. Which reads carry cap information then depends on the baseline (cap_call).
+MAX_ABSORB = 4
+
+
+def cap_call(run, absorb, baseline):
+    """True (capped), False (uncapped) or None (not informative) for a read start with
+    visible 5' G run `run` and `absorb` absorbable genomic G's, at library baseline
+    `baseline` (the uncapped reads' untemplated G run).
+
+    Capped: the visible run alone exceeds the baseline. Uncapped: even if every
+    absorbable G were untemplated, the run would not exceed it. Otherwise the cap G may
+    be hidden in the alignment and the read says nothing (absorb == MAX_ABSORB stands
+    for MAX_ABSORB or more, so it never proves a read uncapped)."""
+    if run > baseline:
+        return True
+    if absorb < MAX_ABSORB and run + absorb <= baseline:
+        return False
+    return None
+
+
+def cap_key(key):
+    """(run, absorb) from a scan count key: an int (older scans, no absorbable G's
+    recorded) or a (run, absorb) pair."""
+    if isinstance(key, (tuple, list)):
+        return int(key[0]), int(key[1])
+    return int(key), 0
+
+
+def genomic_G_run_at_start(seq, pos, forward):
+    """Genomic G's (transcript strand) at a read's first aligned bases, at most
+    MAX_ABSORB. pos is the read's 5' end, 1-based: its first aligned base on + reads,
+    its last (reference_end) on - reads, where the G's read as C's leftwards."""
+    n = 0
+    i = pos - 1
+    if forward:
+        while n < MAX_ABSORB and 0 <= i < len(seq) and seq[i] in "Gg":
+            n += 1
+            i += 1
+    else:
+        while n < MAX_ABSORB and 0 <= i < len(seq) and seq[i] in "Cc":
+            n += 1
+            i -= 1
+    return n
 
 
 def five_prime_clip(clip_seq, tx_forward):
@@ -72,11 +120,8 @@ def five_prime_clip(clip_seq, tx_forward):
 
 
 def _five_prime_start(read, strand, seq):
-    """(5' end position, G run, spliced) of a read, or None if its 5' end is not trusted
-    (an unexplained 5' clip).
-
-    G run is None when the read is not informative (genomic G just 5' of the start).
-    """
+    """(5' end position, (G run, absorbable G's), spliced) of a read, or None if its 5'
+    end is not trusted (an unexplained 5' clip). See cap_call."""
     cig = read.cigartuples
     if not cig or read.query_sequence is None:
         return None
@@ -95,13 +140,8 @@ def _five_prime_start(read, strand, seq):
         return None
 
     spliced = any(op == 3 for op, _ in cig)
-    if forward:
-        i = pos - 2
-        genomic_G = 0 <= i < len(seq) and seq[i] in "Gg"
-    else:
-        i = pos
-        genomic_G = 0 <= i < len(seq) and seq[i] in "Cc"
-    return pos, (None if genomic_G else min(G_run, MAX_G_RUN)), spliced
+    absorb = genomic_G_run_at_start(seq, pos, forward)
+    return pos, (min(G_run, MAX_G_RUN), absorb), spliced
 
 
 def scan_contig(bam_file, genome_fa, contig, config):
@@ -131,10 +171,10 @@ def scan_contig(bam_file, genome_fa, contig, config):
             s = _five_prime_start(read, strand, seq)
             if s is None:
                 continue
-            pos, G_run, spliced = s
+            pos, key, spliced = s
             starts[strand][pos] += 1
-            if G_run is not None and spliced:
-                cap[strand][pos][G_run] += 1
+            if spliced:
+                cap[strand][pos][key] += 1
 
     window = cfg["max_dist_between_alt_TSS_sites"]
     result = {}
@@ -219,32 +259,46 @@ def decide(per_contig, config=None):
     cfg = dict(LRAA_Globals.config)
     if config:
         cfg.update(config)
-    off_peak = defaultdict(int)
+    off_peak = defaultdict(int)  # (run, absorb) -> starts
     for strands in per_contig.values():
         for d in strands.values():
-            for run, n in d["off_peak"].items():
-                off_peak[int(run)] += n
-    n_off = sum(off_peak.values())
-    stats = dict(n_contigs=len(per_contig), n_off_peak=n_off)
-    if n_off == 0:
+            for key, n in d["off_peak"].items():
+                off_peak[cap_key(key)] += n
+    # the baseline is read from starts with no absorbable G, whose run is all visible
+    clear_runs = defaultdict(int)
+    for (run, absorb), n in off_peak.items():
+        if absorb == 0:
+            clear_runs[run] += n
+    n_clear = sum(clear_runs.values())
+    stats = dict(n_contigs=len(per_contig), n_off_peak=n_clear)
+    if n_clear == 0:
         stats.update(decision="undetermined", reason="no informative off-peak read starts")
         return None, False, stats
     baseline = cfg.get("TSS_cap_G_baseline", "auto")
     if baseline in ("auto", None):
-        baseline = max(off_peak.items(), key=lambda x: (x[1], -x[0]))[0]
+        baseline = max(clear_runs.items(), key=lambda x: (x[1], -x[0]))[0]
     baseline = int(baseline)
-    frac_off = sum(n for run, n in off_peak.items() if run > baseline) / n_off
+
+    def capped_frac(runs):
+        """(capped fraction, informative starts) of a {key: starts} tally."""
+        n = marked = 0
+        for key, w in runs.items():
+            c = cap_call(*cap_key(key), baseline)
+            if c is not None:
+                n += w
+                marked += w if c else 0
+        return (marked / n if n else 0.0), n
+
+    frac_off, _ = capped_frac(off_peak)
 
     min_reads = cfg["TSS_cap_prepass_min_peak_reads"]
     fracs = []
     for strands in per_contig.values():
         for d in strands.values():
             for _site, runs in d["peaks"]:
-                n = sum(runs.values())
+                f, n = capped_frac(runs)
                 if n >= min_reads:
-                    fracs.append(
-                        sum(w for run, w in runs.items() if int(run) > baseline) / n
-                    )
+                    fracs.append(f)
     fracs.sort()
     nbins = int(round(1 / HIST_BIN))
     hist = [0] * nbins
@@ -252,7 +306,8 @@ def decide(per_contig, config=None):
         hist[min(int(x / HIST_BIN), nbins - 1)] += 1
     stats.update(
         baseline_G_run=baseline,
-        G_run_off_peak={str(k): off_peak[k] for k in sorted(off_peak)},
+        G_run_off_peak={str(k): clear_runs[k] for k in sorted(clear_runs)},
+        off_peak_starts_with_absorbable_G=sum(n for (r, a), n in off_peak.items() if a > 0),
         capped_off_peak=round(frac_off, 4),
         peak_min_informative_reads=min_reads,
         peaks_judged=len(fracs),
@@ -320,13 +375,21 @@ def decide(per_contig, config=None):
     return baseline, active, stats
 
 
-SCAN_COLUMNS = ["kind", "contig", "strand", "pos"] + ["G%d" % g for g in range(MAX_G_RUN + 1)]
+# G<r>: starts with visible 5' G run r and no absorbable genomic G (the only columns of
+# older tables); G<r>A<a>: with a absorbable G's (cap_call)
+SCAN_KEYS = [(g, 0) for g in range(MAX_G_RUN + 1)] + [
+    (g, a) for a in range(1, MAX_ABSORB + 1) for g in range(MAX_G_RUN + 1)
+]
+SCAN_COLUMNS = ["kind", "contig", "strand", "pos"] + [
+    ("G%d" % g) if a == 0 else ("G%dA%d" % (g, a)) for g, a in SCAN_KEYS
+]
 
 
 def write_scan_table(path, per_contig, min_peak_reads=0):
     """The scan's counts as a tsv (gzipped if path ends .gz): one 'off_peak' row per
     contig strand (pos '.') and one 'peak' row per TSS peak, each with its spliced
-    informative read starts by 5' G run (G0..G8). decide() needs nothing else, so a
+    read starts by 5' G run and absorbable genomic G's (G<r>, G<r>A<a>; see cap_call).
+    decide() needs nothing else, so a
     decision can be re-made, or tested, from this table without the bam. With
     min_peak_reads, peaks with fewer informative reads are left out (they are never
     judged at that floor or above)."""
@@ -340,13 +403,17 @@ def write_scan_table(path, per_contig, min_peak_reads=0):
                 d = per_contig[contig].get(strand)
                 if d is None:
                     continue
-                off = {int(k): v for k, v in d["off_peak"].items()}
-                ofh.write("\t".join(["off_peak", contig, strand, "."] + [str(off.get(g, 0)) for g in range(MAX_G_RUN + 1)]) + "\n")
+                off = defaultdict(int)
+                for k, v in d["off_peak"].items():
+                    off[cap_key(k)] += v
+                ofh.write("\t".join(["off_peak", contig, strand, "."] + [str(off.get(k, 0)) for k in SCAN_KEYS]) + "\n")
                 for site, runs in d["peaks"]:
-                    runs = {int(k): v for k, v in runs.items()}
-                    if sum(runs.values()) < min_peak_reads:
+                    r = defaultdict(int)
+                    for k, v in runs.items():
+                        r[cap_key(k)] += v
+                    if sum(r.values()) < min_peak_reads:
                         continue
-                    ofh.write("\t".join(["peak", contig, strand, str(site)] + [str(runs.get(g, 0)) for g in range(MAX_G_RUN + 1)]) + "\n")
+                    ofh.write("\t".join(["peak", contig, strand, str(site)] + [str(r.get(k, 0)) for k in SCAN_KEYS]) + "\n")
 
 
 def read_scan_table(path):
@@ -357,12 +424,13 @@ def read_scan_table(path):
     per_contig = {}
     with op(path, "rt") as fh:
         header = fh.readline().rstrip("\n").split("\t")
-        if header != SCAN_COLUMNS:
+        if header != SCAN_COLUMNS[: len(header)] or len(header) < 4 + MAX_G_RUN + 1:
             raise ValueError("{}: not a TSS cap scan table (header {})".format(path, header[:5]))
+        keys = SCAN_KEYS[: len(header) - 4]  # an older table has the G<r> columns only
         for line in fh:
             f = line.rstrip("\n").split("\t")
             kind, contig, strand, pos = f[:4]
-            runs = {g: int(n) for g, n in enumerate(f[4:]) if int(n) > 0}
+            runs = {k: int(n) for k, n in zip(keys, f[4:]) if int(n) > 0}
             d = per_contig.setdefault(contig, {}).setdefault(
                 strand, {"off_peak": {}, "peaks": [], "n_starts": None}
             )
