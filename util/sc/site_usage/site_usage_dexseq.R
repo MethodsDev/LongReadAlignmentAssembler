@@ -41,8 +41,8 @@
 #   genes.tsv             per gene: q under each seed, seeds significant, stable
 #   sites.tsv             per site: stageR padj under each seed, seeds confirmed
 #   cluster_usage.tsv.gz  per site x cluster: read ends, gene read ends, usage
-#   pairwise.tsv.gz       per stable gene x cluster pair x site: DEXSeq p, padj (BH within the pair; padj_pooled: over all pairs)
-#                         (BH over all pairwise tests), usage in each cluster
+#   pairwise.tsv.gz       per stable gene x cluster pair x site: DEXSeq p, padj (BH within the pair by default,
+#                         --pairwise_fdr_scope), padj_pooled (BH over all pairs), usage in each cluster
 
 suppressPackageStartupMessages({
     library(argparse)
