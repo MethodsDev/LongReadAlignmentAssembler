@@ -4565,6 +4565,27 @@ _GTF_ID_ATTR = re.compile(r'(gene_id|transcript_id)\s+"([^"]*)"')
 _GTF_SPLICE_HASH_ATTR = re.compile(r'splice_hash\s+"([^"]*)"')
 
 
+# The cell_type_intron_kept attribute: "lend-rend:clusters", ';'-joined. Only the intron
+# is a coordinate; cluster names may be numbers too.
+_GTF_CELL_TYPE_INTRON_ATTR = re.compile(r'cell_type_intron_kept\s+"([^"]*)"')
+_CELL_TYPE_INTRON_COORDS = re.compile(r"(^|;)(\d+)-(\d+)(?=:)")
+
+
+def _shift_cell_type_introns(attributes, offset):
+    """GTF attribute column with the cell_type_intron_kept introns moved by offset."""
+    return _GTF_CELL_TYPE_INTRON_ATTR.sub(
+        lambda m: 'cell_type_intron_kept "{}"'.format(
+            _CELL_TYPE_INTRON_COORDS.sub(
+                lambda c: "{}{}-{}".format(
+                    c.group(1), int(c.group(2)) + offset, int(c.group(3)) + offset
+                ),
+                m.group(1),
+            )
+        ),
+        attributes,
+    )
+
+
 def splice_hash_of_exons(contig_acc, strand, exons):
     """Transcript.get_splice_hash() of a model with these (lend, rend) exon rows: the
     hash of the intron string Transcript.get_introns_string() writes."""
@@ -4852,8 +4873,8 @@ def merge_discovery_gtf(merged_dir, units):
     at 1 and is NAMED after the real contig, so a chunk's models carry chunk-local
     coordinates under a contig name that looks absolute. Columns 4 and 5 take the
     chunk offset, and so does the splice_hash attribute (v0.50.0), a hash of the
-    intron coordinates, recomputed from the translated exon rows; nothing else in a
-    GTF line is a coordinate. Uncut contigs are
+    intron coordinates, recomputed from the translated exon rows, and the introns named
+    in cell_type_intron_kept; nothing else in a GTF line is a coordinate. Uncut contigs are
     exempt: ``coords_already_whole_contig`` means both columns already hold
     whole-contig coordinates and they are written through as read.
 
@@ -4917,6 +4938,7 @@ def merge_discovery_gtf(merged_dir, units):
                 if translate:
                     fields[3] = str(int(fields[3]) + offset)
                     fields[4] = str(int(fields[4]) + offset)
+                    fields[8] = _shift_cell_type_introns(fields[8], offset)
                     if fields[2] == "transcript" and translated_hashes:
                         transcript_id = re.search(
                             r'transcript_id\s+"([^"]*)"', fields[8]
