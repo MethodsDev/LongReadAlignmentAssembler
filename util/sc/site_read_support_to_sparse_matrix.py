@@ -106,6 +106,9 @@ def main():
                         help="override the mapping-quality floor (default: LRAA config min_mapping_quality)")
     parser.add_argument("--weighted", action="store_true",
                         help="sum XW normalization weights instead of counting reads")
+    parser.add_argument("--umi_tag", default=None,
+                        help="count molecules, not reads: a read end counts once per (site, cell barcode, UMI), "
+                             "UMI from this tag (e.g. XM); reads without it are counted as their own molecule")
     parser.add_argument("--CPU", type=int, default=4)
     parser.add_argument("--genome", default=None,
                         help="genome fasta (indexed): lets a read's ts:A:- strand flip be corroborated by its "
@@ -144,7 +147,9 @@ def main():
              min_per_id=min_per_id, min_mapq=min_mapq, weighted=args.weighted,
              cb_tag=LRAA_Globals.config["cell_barcode_tag"], genome=args.genome,
              rdna_mask=RdnaMask.load_mask_bed(args.rdna_mask_bed),
-             end_histogram=args.polyA_end_histogram is not None)
+             end_histogram=args.polyA_end_histogram is not None, umi_tag=args.umi_tag)
+    if args.umi_tag and args.weighted:
+        sys.exit("--umi_tag and --weighted are exclusive")
     if args.genome is None:
         logger.warning("no --genome: ts:A:- strand flips can't be corroborated, so reads keep their aligned "
                        "strand (fine for oriented / stranded reads; unstranded cDNA needs --genome)")
@@ -258,6 +263,10 @@ def count_chunk(chunk):
     cb_col, barcodes = {}, []
     summ = collections.Counter()
     hist = collections.Counter()
+    umi_tag = G.get("umi_tag")
+    # molecules already counted per (kind, site row, cell barcode, UMI). Copies of a molecule share the alignment
+    # start, so they fall in the same chunk.
+    seen_umi = set()
 
     if G.get("genome"):
         # the ts-flip check reads the contig sequence LRAA would have registered
@@ -309,6 +318,12 @@ def count_chunk(chunk):
                     if col is None:
                         col = cb_col[cb] = len(barcodes)
                         barcodes.append(cb)
+                if umi_tag is not None and read.has_tag(umi_tag):
+                    key = (kind, row, col, read.get_tag(umi_tag))
+                    if key in seen_umi:
+                        summ[f"{kind}_ends_duplicate_umi"] += 1
+                        continue
+                    seen_umi.add(key)
                 counts[kind][(row, col)] += pa.get_normalization_weight() if weighted else 1
 
     out = {}

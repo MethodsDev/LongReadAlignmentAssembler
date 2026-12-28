@@ -41,8 +41,8 @@
 #   genes.tsv             per gene: q under each seed, seeds significant, stable
 #   sites.tsv             per site: stageR padj under each seed, seeds confirmed
 #   cluster_usage.tsv.gz  per site x cluster: read ends, gene read ends, usage
-#   pairwise.tsv.gz       per stable gene x cluster pair x site: DEXSeq p, padj
-#                         (BH over all pairwise tests), usage in each cluster
+#   pairwise.tsv.gz       per stable gene x cluster pair x site: DEXSeq p, padj (BH within the pair by default,
+#                         --pairwise_fdr_scope), padj_pooled (BH over all pairs), usage in each cluster
 
 suppressPackageStartupMessages({
     library(argparse)
@@ -76,6 +76,8 @@ parser$add_argument("--cores", type="integer", default=8)
 parser$add_argument("--dispersion_parts", type="integer", default=8,
                     help="blocks DEXSeq fits dispersions in (fixed, so results do not depend on --cores)")
 parser$add_argument("--no_pairwise", action="store_true")
+parser$add_argument("--pairwise_fdr_scope", choices=c("pair", "all"), default="pair",
+                    help="pairwise BH within each cluster pair (default) or over all pairs at once")
 parser$add_argument("--max_genes", type="integer", default=0, help="test only this many genes, chosen at random (for trial runs)")
 parser$add_argument("--output_prefix", required=TRUE)
 args <- parser$parse_args()
@@ -294,7 +296,16 @@ if (!args$no_pairwise && any(genes$stable)) {
                    pvalue=r$pvalue)
     }, BPPARAM=bp)
     pair_res <- rbindlist(pair_res)
-    pair_res[, padj := p.adjust(pvalue, method="BH")]
+    # BH within each cluster pair by default: pooled over all pairs, the many true switches between distinct cell
+    # types set a lenient threshold, and pairs without a real difference collect false calls at about the FDR
+    # (PBMC null splits: 30 HC TSS events in 9 half-vs-half pairs pooled, 1 within pair). padj_pooled keeps the
+    # pooled value.
+    pair_res[, padj_pooled := p.adjust(pvalue, method="BH")]
+    if (args$pairwise_fdr_scope == "pair") {
+        pair_res[, padj := p.adjust(pvalue, method="BH"), by=.(cluster_A, cluster_B)]
+    } else {
+        pair_res[, padj := padj_pooled]
+    }
 
     ua <- usage[, .(site_id, cluster_A=cluster, reads_A=reads, gene_reads_A=gene_reads, usage_A=usage)]
     ub <- usage[, .(site_id, cluster_B=cluster, reads_B=reads, gene_reads_B=gene_reads, usage_B=usage)]
