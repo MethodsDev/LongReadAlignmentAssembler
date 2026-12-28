@@ -11,6 +11,7 @@ import logging
 from Pretty_alignment import Pretty_alignment
 import Splice_graph
 import intervaltree as itree
+import numpy as np
 from Bam_alignment_extractor import Bam_alignment_extractor
 import Util_funcs
 import pickle
@@ -78,18 +79,28 @@ def count_readthrough_reads(pretty_alignments, introns):
     counts = {intron: 0 for intron in introns}
     if not introns or not pretty_alignments:
         return counts
-    # IntervalTree is a set: identical (begin, end, data) intervals collapse into one,
-    # and many reads share a span, so each interval carries its read's index.
-    read_tree = itree.IntervalTree()
-    for i, pa in enumerate(pretty_alignments):
-        lend, rend = pa.get_alignment_span()
-        read_tree[lend : rend + 1] = (i, pa.get_normalization_weight())
+    # A read runs through intron (lend, rend) when it covers the base before it and the
+    # base after it: read lend <= lend - 1 and read rend >= rend + 1. Arrays, not an
+    # interval tree: a deep unspliced locus (MALAT1 in nuclei) has ~10^5-10^6 reads, and
+    # building a Python interval tree over them per call took hours.
+    spans = [pa.get_alignment_span() for pa in pretty_alignments]
+    weights = [pa.get_normalization_weight() for pa in pretty_alignments]
+    order = sorted(range(len(spans)), key=lambda i: spans[i][0])
+    r_lend = np.fromiter((spans[i][0] for i in order), dtype=np.int64, count=len(order))
+    r_rend = np.fromiter((spans[i][1] for i in order), dtype=np.int64, count=len(order))
+    all_int = all(isinstance(w, (int, np.integer)) for w in weights)
+    r_w = np.asarray([weights[i] for i in order], dtype=np.int64 if all_int else np.float64)
+    min_lend = int(r_lend[0])
+    max_rend = int(r_rend.max())
     for lend, rend in introns:
-        n = 0
-        for iv in read_tree[lend - 1]:  # reads covering the base before the intron
-            if iv.end - 1 > rend:  # ... and the base after it
-                n += iv.data[1]
-        counts[(lend, rend)] = n
+        if lend - 1 < min_lend or rend + 1 > max_rend:
+            continue  # no read reaches both flanks
+        k = int(np.searchsorted(r_lend, lend - 1, side="right"))  # reads with lend <= lend-1
+        if k == 0:
+            continue
+        sel = r_rend[:k] > rend
+        n = r_w[:k][sel].sum()
+        counts[(lend, rend)] = n.item()
     return counts
 
 
