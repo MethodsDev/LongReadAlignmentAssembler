@@ -1,8 +1,40 @@
 v0.99.0-dev (unreleased)
 
-Single-cell workflow change. Apart from the PolyA change and the immune-gene counting below (on
-by default for human and mouse), pooled (bulk and single-cell) LRAA outputs are unchanged; the
-cluster-guided single-cell outputs are gone.
+Changes that alter run outputs: isoform discovery, de novo and reference-guided (TSS and PolyA
+sites, single-exon models), and immune-gene counting in every mode (on by default for human and
+mouse). The cluster-guided single-cell outputs are gone.
+
+- TSS calls need cap evidence (config require_cap_for_new_TSS, now default true). Where the
+  library calibration finds the cap signature, a read-defined TSS more than
+  max_dist_between_alt_TSS_sites from a guide transcript's 5' end is called only with at least
+  min_TSS_cap_informative_reads (5) informative reads, min_new_TSS_capped_reads (2) of them
+  capped, and a capped fraction of at least min_TSS_cap_frac (0.10). Sites with too few
+  informative reads are not called (require_cap_low_info_TSS "reject"; "keep" calls them
+  unjudged). A model whose start is rejected is kept, without a TSS. Libraries without the
+  signature, or with too few peaks to tell, are unaffected.
+- The cap test allows for an untemplated G that matches the genome and so aligns instead of being
+  soft-clipped: a read whose cap G could have been hidden that way is not informative, rather
+  than uncapped.
+- Spliced and unspliced reads (config combined_graph_reuse_ME_graph, default true): the splice
+  graph built from spliced reads, with its TSS and PolyA sites, is kept for the final models, and
+  single-exon models are added to it, instead of a new graph being built from all reads.
+  Unspliced read ends within the exons of spliced reads count toward PolyA sites, and add support
+  to TSSs called from spliced reads without creating any.
+- A single-exon model overlapping spliced models on its strand is dropped when its read support is
+  under min_SE_to_overlapping_ME_support_ratio (default 0.05) of the best-supported one. Models
+  overlapping a single-exon reference transcript are exempt; 0 turns the filter off.
+- Internal priming: a 3' end also counts as internally primed with 7 or more A's, or six in a row,
+  in the 10 bases downstream (config internal_priming_polyASite_rule, default true).
+- Cell-type aware discovery in single-cell mode, on when a cell cluster table is given
+  (cell_clusters_tsv; workflow input cluster_aware_site_pruning = false turns it off; config
+  site_cell_clusters_tsv outside the workflow). A TSS or PolyA site too minor in the pooled reads
+  is kept when one cluster uses it clearly more than the remaining cells do (a share higher by
+  site_cell_clusters_min_dshare, 0.2, with separate confidence bounds); a TSS must also carry the
+  cap signature. An intron one cluster uses clearly more than the remaining cells keeps the best
+  isoform carrying it when no reported isoform explains those reads
+  (intron_cell_clusters_guarantee). GTF attributes TSS_cluster_kept, PolyA_cluster_kept and
+  cell_type_intron_kept mark what was kept.
+- --debug logs decision-level messages; config debug_log_level "TRACE" adds the per-read ones.
 
 - PolyA sites (changes discovery outputs): a read-derived PolyA site in A-rich genomic sequence,
   which the internal-priming check removes, is kept when a polyadenylation signal
@@ -125,7 +157,6 @@ cluster-guided single-cell outputs are gone.
   subwdls/LRAA_singlecell_tasks.wdl). Terra configs: LRAA.singlecell.{ref_guided,de_novo,
   quant_only}.config.json replace LRAA_singlecell.cluster_guided.*. Example inputs:
   WDL/example_inputs/LRAA.singlecell.inputs.json.
-- The require_cap_for_new_TSS config key stays (default off); no workflow sets it any more.
 - Fix: a chunked LRAA run given a gzipped --gtf (LRAA.wdl with scattering = off) no longer stops
   with a UnicodeDecodeError before chunking.
 
