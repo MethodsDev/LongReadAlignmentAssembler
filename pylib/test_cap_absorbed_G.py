@@ -83,6 +83,7 @@ def test_a_TSS_after_a_genomic_G_is_not_called_uncapped(restore_config):
     and the site's verdict rests on the reads that can show the cap."""
     LRAA_Globals.config["TSS_cap_signature"] = "on"
     LRAA_Globals.config["TSS_cap_G_baseline"] = 0
+    LRAA_Globals.config["require_cap_for_new_TSS"] = False  # the counts, not the gate
     sg = _graph("A" * 999 + "G" + "A" * 1000)
     counter = defaultdict(lambda: defaultdict(float))
     counter[1000][(0, 1, True)] = 60  # capped, G aligned
@@ -107,6 +108,7 @@ def test_old_two_part_keys_still_read(restore_config):
     """(run, spliced) keys: no absorbable G recorded."""
     LRAA_Globals.config["TSS_cap_signature"] = "on"
     LRAA_Globals.config["TSS_cap_G_baseline"] = 0
+    LRAA_Globals.config["require_cap_for_new_TSS"] = False
     sg = _graph("A" * 2000)
     c = defaultdict(lambda: defaultdict(float))
     c[1001][(1, True)] = 3

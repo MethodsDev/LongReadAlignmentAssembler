@@ -26,6 +26,31 @@ def test_low_info_policy(restore_config, policy, kept):  # noqa: F811
     assert sg._TSS_objs == [sites[i] for i in kept]
 
 
+@pytest.mark.parametrize("signature,kept", [("on", 1), ("auto", 2), ("off", 2)])
+def test_gate_needs_a_library_known_to_carry_the_signature(
+    restore_config, monkeypatch, signature, kept  # noqa: F811
+):
+    """An undetermined library leaves "auto": a strand's own contrast may switch the
+    signature on, but must not reject sites."""
+    LRAA_Globals.config.update(
+        {
+            "require_cap_for_new_TSS": True,
+            "TSS_cap_signature": signature,
+            "min_TSS_cap_informative_reads": 5,
+        }
+    )
+    sg = _bare_graph()
+    sg._guide_TSS_positions = []
+    monkeypatch.setattr(
+        sg, "_calibrate_TSS_cap_signature", lambda *a: (0, signature != "off", {})
+    )
+    sites = [_tss(1000, 0, 0), _tss(3000, 0, 0)]
+    sg._TSS_objs = list(sites)
+    counter = {1000: {(1, True): 40.0}, 3000: {(0, True): 40.0}}
+    sg._assign_TSS_cap_counts("c", "+", counter, sites, 50)
+    assert len(sg._TSS_objs) == kept
+
+
 def test_unknown_policy_is_refused(restore_config):  # noqa: F811
     LRAA_Globals.config["require_cap_low_info_TSS"] = "maybe"
     with pytest.raises(ValueError):

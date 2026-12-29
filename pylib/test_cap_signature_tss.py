@@ -253,10 +253,9 @@ def test_a_site_without_enough_informative_reads_is_not_judged(restore_config):
 
 
 def test_the_defaults():
-    """Pruning on everywhere (it switches itself off without a cap signature); the
-    new-TSS gate only where the single-cell workflow turns it on."""
+    """Both cap rules on; without a cap signature neither acts."""
     assert LRAA_Globals.config["prune_uncapped_alt_TSS"] is True
-    assert LRAA_Globals.config["require_cap_for_new_TSS"] is False
+    assert LRAA_Globals.config["require_cap_for_new_TSS"] is True
 
 
 # --------------------------------------------------------------------------

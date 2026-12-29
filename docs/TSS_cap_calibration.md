@@ -3,9 +3,8 @@
 A read whose 5' end is a capped RNA end carries one more untemplated G than the library's
 uncapped reads: reverse transcriptase adds a C opposite the cap during template switching.
 A 5' truncation or degradation product starts at a pile-up that looks like a TSS but lacks
-that extra G. LRAA uses the signature to prune such sites (`prune_uncapped_alt_TSS`, on by
-default) and, in the single-cell workflow's cluster runs, to admit new TSSs only with it
-(`require_cap_for_new_TSS`). Both need to know first whether the library carries the
+that extra G. LRAA uses the signature to prune such sites (`prune_uncapped_alt_TSS`) and to
+admit new TSSs only with it (`require_cap_for_new_TSS`). Both are on by default and need to know first whether the library carries the
 signature at all, and its baseline G count.
 
 ## Read-level definitions
@@ -82,9 +81,10 @@ needed) and `.scan.tsv.gz` (the counts behind the decision). Execution test:
 
 A site is judged with at least `min_TSS_cap_informative_reads` (5) informative reads. In
 discovery, a TSS downstream of a capped site on any splice-graph path is pruned when under
-`min_TSS_cap_frac` (10%) of its reads are capped. With `require_cap_for_new_TSS` (cluster
-runs), a TSS not within 50 nt of a guide 5' end with `TSS "True"` needs at least
-`min_new_TSS_capped_reads` (2) capped reads and 10%. The 10% threshold sits at or below the
+`min_TSS_cap_frac` (10%) of its reads are capped. With `require_cap_for_new_TSS`, a TSS not
+within 50 nt of a guide 5' end needs at least 5 informative reads, `min_new_TSS_capped_reads`
+(2) of them capped, and 10%. That rule acts only when the library decision is "on": when it
+is undetermined (too few peaks) no site is rejected. The 10% threshold sits at or below the
 valley between the two modes in every library measured (valleys 0.15-0.35).
 
 ## Possible extension: a fitted mixture model and per-site posteriors

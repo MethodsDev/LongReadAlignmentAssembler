@@ -2017,7 +2017,13 @@ class Splice_graph:
                         marked += w
             TSS_obj.set_cap_counts(informative, marked)
 
-        if LRAA_Globals.config.get("require_cap_for_new_TSS", False):
+        # Demanding a cap needs a library known to carry the signature. Undetermined
+        # (too few peaks: a spike-in or small set) leaves "auto", and a strand's own
+        # contrast there is too thin to throw sites out on (uncapped SIRV reads).
+        if (
+            LRAA_Globals.config.get("require_cap_for_new_TSS", False)
+            and LRAA_Globals.config.get("TSS_cap_signature", "auto") == "on"
+        ):
             self._reject_uncapped_new_TSS(TSS_objs, window)
 
     def _reject_uncapped_new_TSS(self, TSS_objs, window):
