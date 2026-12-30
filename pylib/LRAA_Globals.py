@@ -894,27 +894,20 @@ config = {
     "min_monoexonic_TPM": 1.0,
     # Require a single-exon model to show some evidence of a real 3' end. A
     # multi-exonic model is vouched for by its intron chain; a monoexonic one has
-    # nothing structural, so we ask whether anything marks where it ends, and
-    # accept ANY of three independent channels: an inferred PolyA site, a genomic
-    # PAS hexamer upstream of the terminus, or an assigned read whose own clip
-    # there looks like a tail.
+    # nothing structural, so we ask whether anything marks where it ends: an inferred
+    # PolyA site, or a genomic PAS hexamer upstream of the terminus. A polyA tail in the
+    # reads does not count (TranscriptFiltering.filter_monoexonic_isoforms_by_terminal_
+    # evidence has the measurements).
     #
-    # This replaces require_terminal_feature_for_monoexonic, which demanded one
-    # SPECIFIC channel (inferred TSS or PolyA) and so measured whether inference
-    # succeeded in that run rather than whether a model is real: it deleted
-    # 99.98% of monoexonic models on A549 ONT and 55% of all output on MCF7,
-    # while 88.7% of HiFi models clear it. The three channels fail on opposite
-    # inputs -- Kinnex strips tails, ONT rarely yields callable PolyA sites -- so
-    # the disjunction is what makes one rule portable across platforms.
+    # This replaces require_terminal_feature_for_monoexonic, which demanded an inferred
+    # TSS or PolyA and so measured whether inference succeeded in that run rather than
+    # whether a model is real: it deleted 99.98% of monoexonic models on A549 ONT and
+    # 55% of all output on MCF7, while 88.7% of HiFi models clear it.
     #
     # MUST be declared here, not merely read with config.get(): --config_update
     # drops keys absent from this dict ("ignoring unknown config key"), so an
     # undeclared key is silently a no-op in every chunked run.
     "require_terminal_evidence_for_monoexonic": True,
-    # How close a read's polyA tail must sit to a model's 3' terminus to count as
-    # evidence FOR THAT MODEL. A tail further along is evidence about a different
-    # overlapping transcript.
-    "max_dist_tail_evidence_to_terminus": 100,
     # A multi-exonic model is kept only if quantification gave it expression above this
     # value. The default of 0 means "any expression at all": supplied models are
     # selectable from the trellis on their synthetic template read, and this decides
@@ -1676,8 +1669,9 @@ config = {
     # for other organisms -- plant and many invertebrate signals are more degenerate and
     # sit at different spacings -- via --polyA_signal_motifs / --polyA_signal_window.
     # All motifs must share one length, since the containment bound is derived from it.
-    # Purely annotation: these affect the PAS and PAS_offset GTF attributes and nothing
-    # else, so they are not part of the splice-graph cache key.
+    # Besides the PAS and PAS_offset GTF attributes, these decide two things: whether a
+    # single-exon model without a PolyA site is kept (require_terminal_evidence_for_
+    # monoexonic), and which A-rich PolyA sites may be spared (polyA_IP_veto_spare_PAS_*).
     "polyA_signal_motifs": ["AATAAA", "ATTAAA"],
     "polyA_signal_window": [-40, -10],
     # SQANTI-like classifier (util/SQANTI-like_cats_for_reads_or_isoforms.py): an FSM is

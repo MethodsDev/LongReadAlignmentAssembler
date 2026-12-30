@@ -8573,15 +8573,11 @@ def run_transcript_assembly(
         #
         # Placed here, last among the monoexonic gates, because it needs both of
         # the passes above: internal priming has already removed the A-rich
-        # termini, and the PAS attribute it reads was only just computed. The
-        # three channels it accepts are independent and fail on opposite inputs,
-        # so this is one predicate rather than a platform switch.
+        # termini, and the PAS attribute it reads was only just computed.
         num_before = len(transcripts)
         transcripts = (
             TranscriptFiltering.filter_monoexonic_isoforms_by_terminal_evidence(
-                transcripts,
-                lraa_all_obj._read_name_to_tail_pos,
-                LRAA_Globals.config["max_dist_tail_evidence_to_terminus"],
+                transcripts
             )
         )
         if len(transcripts) != num_before:

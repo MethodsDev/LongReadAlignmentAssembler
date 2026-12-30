@@ -23,6 +23,9 @@ mouse). The cluster-guided single-cell outputs are gone.
 - A single-exon model overlapping spliced models on its strand is dropped when its read support is
   under min_SE_to_overlapping_ME_support_ratio (default 0.05) of the best-supported one. Models
   overlapping a single-exon reference transcript are exempt; 0 turns the filter off.
+- A single-exon model needs a called PolyA site or a polyA signal in the genome just upstream of its
+  3' end. A polyA tail in a supporting read no longer counts (config
+  max_dist_tail_evidence_to_terminus is gone).
 - Internal priming: a 3' end also counts as internally primed with 7 or more A's, or six in a row,
   in the 10 bases downstream (config internal_priming_polyASite_rule, default true).
 - Cell-type aware discovery in single-cell mode, on when a cell cluster table is given

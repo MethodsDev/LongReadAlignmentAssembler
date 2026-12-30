@@ -277,16 +277,17 @@ Grounded in this repository (`pylib/`, `LRAA`):
 - **3'-end evidence requirement** (replaces the former HiFi-only boundary rule). In
   `filter_monoexonic_isoforms_by_terminal_evidence`, gated by
   `require_terminal_evidence_for_monoexonic` (default True) and run after PAS annotation, a
-  single-exon model is retained if **any** of three channels vouches for its 3' end: an inferred
-  PolyA site, a canonical PAS hexamer upstream of its terminus, or >=1 assigned read whose own soft
-  clip there is >=80% A/T over the 20 bases nearest the alignment
-  (`max_dist_tail_evidence_to_terminus` 100). Reference-containing models bypass via
+  single-exon model is retained if it has an inferred PolyA site or a canonical PAS hexamer
+  upstream of its terminus. Up to v0.54.0 a polyA tail in a supporting read's soft clip there was
+  accepted too. It is not from v0.99.0: on MCF7 ONT only 34.8% of the models resting on a tail
+  alone end at a PolyASite atlas site, against 91.5% (PolyA site) and 70.5% (PAS hexamer), and
+  PacBio reads come with their tails trimmed. Reference-containing models bypass via
   `reference_model_reprieved()`; multi-exonic models are untouched.
   The rule it replaces (`require_terminal_feature_for_monoexonic`, demanding
   `has_TSS() or has_PolyA()`) measured whether terminal-feature *inference* succeeded rather than
   whether a model is real: HiFi models satisfy it at ~88% while ONT models satisfy it at ~5%
   *including multi-exonic ones*, so it deleted 99.98% of monoexonic models on A549 ONT and 55% of
-  all output on MCF7. The disjunction is what makes one rule portable, because the channels are
+  all output on MCF7. The measurements that follow are of the earlier rule with the read tail; its channels are
   near-complementary across platforms -- measured on MCF7 ONT the retained models are carried by
   PAS 65.2% / read tail 34.4% / inferred PolyA 0.3%, and on BT474 PacBio HiFi by inferred PolyA
   89.7% / PAS 10.3% / read tail 0.0%, the last because Kinnex strips tails before alignment.

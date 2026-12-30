@@ -483,7 +483,7 @@ def filter_monoexonic_isoforms_by_TPM_threshold(transcripts, min_TPM):
     # Abundance only. Whether a single-exon model shows credible evidence of a
     # real 3' end is asked separately by
     # filter_monoexonic_isoforms_by_terminal_evidence, which runs after PAS
-    # annotation because it consults three channels rather than one.
+    # annotation because it reads the PAS annotation.
     #
     # The rule that used to live here required a TSS or PolyA annotation and was
     # far too harsh: on A549 ONT it deleted 9,663 of 9,665 monoexonic models
@@ -515,60 +515,26 @@ def filter_monoexonic_isoforms_by_TPM_threshold(transcripts, min_TPM):
     return transcripts_retained
 
 
-def _has_tail_bearing_read_at_terminus(transcript, read_name_to_tail_pos, max_dist):
-    """Does any read assigned to this model carry a polyA tail where it ends?
-
-    Position is load-bearing. A tail somewhere along a model is evidence about a
-    DIFFERENT transcript that happens to overlap it; only a tail at this model's
-    own 3' terminus is evidence about this model.
-    """
-
-    if not read_name_to_tail_pos:
-        return False
-
-    transcript_lend, transcript_rend = transcript.get_coords()
-    three_prime_pos = (
-        transcript_rend if transcript.get_orient() == "+" else transcript_lend
-    )
-
-    for mp in transcript.get_multipaths_evidence_assigned():
-        for read_name in mp.get_read_names():
-            tail_pos = read_name_to_tail_pos.get(read_name)
-            if tail_pos is not None and abs(tail_pos - three_prime_pos) <= max_dist:
-                return True
-
-    return False
-
-
-def filter_monoexonic_isoforms_by_terminal_evidence(
-    transcripts, read_name_to_tail_pos, max_tail_dist
-):
+def filter_monoexonic_isoforms_by_terminal_evidence(transcripts):
     """Require a single-exon model to show some evidence of a real 3' end.
 
     A multi-exonic model is vouched for by its intron chain; a monoexonic one has
     no such structure, so the only question left is whether anything marks where
-    it ends. Three independent channels can answer, and a model is kept if ANY
-    of them does:
+    it ends. A model is kept if it has an inferred PolyA site, or a canonical PAS
+    hexamer in the genome upstream of its 3' terminus. Either will do: ONT cDNA
+    rarely yields callable PolyA sites.
 
-      1. an inferred PolyA site on the model,
-      2. a canonical PAS hexamer in the genome upstream of its 3' terminus,
-      3. at least one assigned read whose own soft clip at that terminus looks
-         like a polyA tail.
+    Not accepted: a polyA tail in the reads. Reads usually come with their tails
+    trimmed, and where they don't, the tail says little. MEASURED on MCF7 ONT cDNA
+    (v0.99.0-dev, de novo), 3' ends within 50 b of a PolyASite atlas site: 91.5% of
+    single-exon models with a PolyA site, 70.5% of those with only a PAS hexamer,
+    34.8% of the 2,917 with only a read's tail.
 
-    The disjunction is the point, not a hedge. The channels fail on opposite
-    inputs, so no single one is portable: Kinnex/Iso-Seq strips tails before
-    alignment, leaving channel 3 dead on PacBio (0.1% of BT474 reads carry any
-    A-run >= 10) while channel 1 is healthy there (83.1% of models); ONT cDNA is
-    the mirror image, with tails on 51% of reads and PolyA sites inferred on
-    almost none. Demanding evidence rather than a PARTICULAR KIND of evidence is
-    what lets one rule behave the same way on both, with no platform switch.
-
-    Deliberately NOT a channel: overlap with an annotated exon, as bambu uses.
-    Measured on 4,786 restored MCF7 monoexons that predicate removes 129 of 129
-    models matching an annotated single-exon transcript while keeping 70% of the
-    antisense class -- it is anti-correlated with quality here, because it is
-    built to answer "is this redundant with the annotation" for novel-discovery
-    gating, not "is this real". It also cannot fire at all in de novo mode.
+    Nor overlap with an annotated exon, as bambu uses. Measured on 4,786 restored
+    MCF7 monoexons that predicate removes 129 of 129 models matching an annotated
+    single-exon transcript while keeping 70% of the antisense class -- it answers "is
+    this redundant with the annotation", not "is this real" -- and it cannot fire at
+    all in de novo mode.
     """
 
     if not LRAA_Globals.config.get("require_terminal_evidence_for_monoexonic", True):
@@ -592,10 +558,6 @@ def filter_monoexonic_isoforms_by_terminal_evidence(
             reason = "inferred_polyA_site"
         elif transcript.has_polyA_signal():
             reason = "genomic_PAS_motif"
-        elif _has_tail_bearing_read_at_terminus(
-            transcript, read_name_to_tail_pos, max_tail_dist
-        ):
-            reason = "read_tail_at_terminus"
 
         if reason is not None:
             kept_by[reason] += 1
@@ -604,10 +566,8 @@ def filter_monoexonic_isoforms_by_terminal_evidence(
 
         num_filtered += 1
         logger.debug(
-            "FILTERING monoexonic transcript %s: no inferred PolyA, no PAS motif, and "
-            "no supporting read with a polyA tail within %d bp of its 3' end",
+            "FILTERING monoexonic transcript %s: no inferred PolyA and no PAS motif",
             transcript.get_transcript_id(),
-            max_tail_dist,
         )
 
     if num_filtered or kept_by:
