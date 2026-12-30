@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import argparse
+import gzip
 import hashlib
 import logging
 import pysam
@@ -19,6 +20,7 @@ from Pipeliner import Pipeliner, Command
 import LRAA_Globals
 import CountedGenes
 import RdnaMask
+from GenomeFeature import Intron
 import Util_funcs
 # The whole-bam fan-out this shares with the strand split: one definition of "how
 # many workers", one part-ordering assertion, one concatenation, one index
@@ -93,6 +95,23 @@ def main():
     parser.add_argument("--counted_genes_mask_bed", type=str, default=None, help="stranded BED6 of the count-only gene spans (pylib/CountedGenes.py); reads it masks are excluded from depth measurement and from the output, as for --rdna_mask_bed")
 
     parser.add_argument(
+        "--junction_min_frac_of_depth",
+        type=float,
+        default=None,
+        help=(
+            "at extreme depth, drop reads whose only rare junctions (seen in fewer reads "
+            "than the target depth) are seen in under this fraction of the read depth "
+            "beside them or, given --genome_fa, lack a splice motif on the reads' strand; "
+            "junctions annotated in --gtf always pass. Extreme is the depth at which the "
+            "fraction amounts to --junction_min_reads reads. Unset: every rare junction "
+            "keeps its reads. (default: unset)"
+        ),
+    )
+    parser.add_argument("--junction_min_reads", type=int, default=2, help="see --junction_min_frac_of_depth")
+    parser.add_argument("--genome_fa", type=str, default=None, help="genome fasta (indexed), for the splice motif test of --junction_min_frac_of_depth. Unset: no motif test")
+    parser.add_argument("--gtf", type=str, default=None, help="annotation whose introns always pass --junction_min_frac_of_depth")
+
+    parser.add_argument(
         "--num_workers",
         type=int,
         default=0,
@@ -163,6 +182,15 @@ def main():
     counted_genes_mask_bed = args.counted_genes_mask_bed
     counted_genes_mask = CountedGenes.load_mask_bed(counted_genes_mask_bed)
 
+    junction_rule = None
+    if args.junction_min_frac_of_depth is not None:
+        junction_rule = JunctionRule(
+            args.junction_min_frac_of_depth,
+            args.junction_min_reads,
+            genome_fa=args.genome_fa,
+            gtf=args.gtf,
+        )
+
     split_token, run_token = compute_tokens(
         input_bam_filename,
         output_bam_filename,
@@ -176,6 +204,7 @@ def main():
         min_mapping_quality=min_mapping_quality,
         rdna_mask_bed=rdna_mask_bed,
         counted_genes_mask_bed=counted_genes_mask_bed,
+        junction_rule=junction_rule,
     )
 
     pipeliner = Pipeliner("__chckpts")
@@ -254,6 +283,7 @@ def main():
         "min_mapping_quality": min_mapping_quality,
         "rdna_mask": rdna_mask,
         "counted_genes_mask": counted_genes_mask,
+        "junction_rule": junction_rule,
         "intermediate_compression_level": intermediate_compression_level,
     }
 
@@ -656,6 +686,7 @@ def compute_tokens(
     min_mapping_quality=0,
     rdna_mask_bed=None,
     counted_genes_mask_bed=None,
+    junction_rule=None,
 ):
     """Checkpoint tokens for the two stages of this script.
 
@@ -704,6 +735,8 @@ def compute_tokens(
                 Util_funcs.file_identity_token(counted_genes_mask_bed)
             )
         )
+    if junction_rule is not None:
+        sampling_fields.append("junction_rule={}".format(junction_rule.token()))
 
     # The split also drops the records failing the intron length criterion, so
     # the threshold determines which records it emits and has to name the split's
@@ -888,6 +921,88 @@ def _scoped_reader(reader, contig):
     return reader.fetch(contig) if contig is not None else reader.fetch(until_eof=True)
 
 
+class JunctionRule:
+    """Which reads carrying a rare junction are left out at extreme depth.
+
+    Every read of a rare junction is otherwise kept, so that the junction's support is
+    exact. At the deepest loci that fills the normalized bam with alignment noise: at
+    MALAT1 (2.2M PBMC reads) 8,440 distinct junctions, two thirds of them in one read,
+    kept 29,000 spliced reads beside 11,000 unspliced ones, though the best of them is in
+    0.06% of the reads. Where the read depth beside a rare junction reaches min_depth, it
+    must be annotated, or have min_frac_of_depth of that depth and a splice motif on its
+    reads' strand (what the splice graph admits). min_depth is where min_frac_of_depth
+    amounts to min_reads reads; below it every rare junction still keeps its reads.
+
+    A read whose rare junctions all fail is dropped, not thinned. Thinned, a survivor
+    would carry the weight of the reads around it, and a junction seen in one read would
+    count as hundreds.
+    """
+
+    def __init__(self, min_frac_of_depth, min_reads=2, genome_fa=None, gtf=None):
+        self.min_frac_of_depth = float(min_frac_of_depth)
+        self.min_reads = int(min_reads)
+        self.min_depth = (
+            self.min_reads / self.min_frac_of_depth
+            if self.min_frac_of_depth > 0
+            else float("inf")
+        )
+        self.genome_fa = genome_fa
+        self.gtf = gtf
+        self._known = _gtf_introns(gtf) if gtf else {}
+        self._contig_seq = (None, None)
+
+    def token(self):
+        return "drop_{:g}_{}_{}_{}".format(
+            self.min_frac_of_depth,
+            self.min_reads,
+            Util_funcs.file_identity_token(self.genome_fa) if self.genome_fa else "none",
+            Util_funcs.file_identity_token(self.gtf) if self.gtf else "none",
+        )
+
+    def is_usable(self, contig, junction, strand, support, depth_beside):
+        """`junction` is a half-open reference interval, `strand` its read's."""
+        if depth_beside < self.min_depth:
+            return True
+        if junction in self._known.get((contig, strand), ()):
+            return True
+        if support < self.min_frac_of_depth * depth_beside:
+            return False
+        if self.genome_fa is None:
+            return True
+        lend, rend = junction[0] + 1, junction[1]  # 1-based, inclusive
+        return (
+            Intron.check_canonical_splicing(lend, rend, self._sequence(contig)) == strand
+        )
+
+    def _sequence(self, contig):
+        if self._contig_seq[0] != contig:
+            with pysam.FastaFile(self.genome_fa) as fasta:
+                self._contig_seq = (contig, fasta.fetch(contig).upper())
+        return self._contig_seq[1]
+
+
+def _gtf_introns(gtf):
+    """{(contig, strand): introns as half-open intervals} of an annotation's transcripts."""
+    exons = defaultdict(list)
+    opener = gzip.open if str(gtf).endswith(".gz") else open
+    with opener(gtf, "rt") as fh:
+        for line in fh:
+            fields = line.rstrip("\n").split("\t")
+            if line.startswith("#") or len(fields) < 9 or fields[2] != "exon":
+                continue
+            match = re.search(r'transcript_id "([^"]+)"', fields[8])
+            if match:
+                exons[(fields[0], fields[6], match.group(1))].append(
+                    (int(fields[3]), int(fields[4]))
+                )
+    introns = defaultdict(set)
+    for (contig, strand, _), segments in exons.items():
+        segments.sort()
+        for (_, left_rend), (right_lend, _) in zip(segments, segments[1:]):
+            introns[(contig, strand)].add((left_rend, right_lend - 1))
+    return dict(introns)
+
+
 def sift_bam(
     SS_bam_file,
     norm_bam_filename,
@@ -901,6 +1016,7 @@ def sift_bam(
     counted_genes_mask=None,
     contig=None,
     compression_level=None,
+    junction_rule=None,
 ):
     """Thin coverage toward a target depth, recording each read's sampling weight.
 
@@ -919,7 +1035,8 @@ def sift_bam(
     and retaining it in full makes its support exact rather than estimated --
     which matters because the splice graph decides whether to keep a junction by
     comparing its support against the strongest junction sharing its exon
-    island.
+    island. With a `junction_rule`, reads whose rare junctions the graph could not use
+    are dropped at extreme depth (see JunctionRule).
 
     Recording 1/p lets a consumer recover unbiased counts by summing weights
     instead of reads. Some such correction is required of any scheme whose
@@ -1057,6 +1174,8 @@ def sift_bam(
 
     kept = 0
     total = 0
+    dropped = 0  # by junction_rule
+    usable_junctions = dict()  # (contig, junction, strand) -> JunctionRule's verdict
 
     with pysam.AlignmentFile(SS_bam_file, "rb") as reader:
         writer_options = (
@@ -1081,7 +1200,13 @@ def sift_bam(
                     junction_support,
                     normalize_max_cov_level,
                     depth_window,
+                    junction_rule,
+                    usable_junctions,
                 )
+
+                if probability == 0.0:
+                    dropped += 1
+                    continue
 
                 if probability < 1.0 and _read_variate(read.query_name, random_seed) >= probability:
                     continue
@@ -1104,6 +1229,12 @@ def sift_bam(
             label, kept, total, normalize_max_cov_level
         )
     )
+    if junction_rule is not None:
+        logger.info(
+            "{}: dropped {} reads whose only rare junctions are not usable at that depth (>= {:g})".format(
+                label, dropped, junction_rule.min_depth
+            )
+        )
 
     # Returned rather than only logged so that a fan-out over per-contig units can
     # report one accounting for the file instead of one per unit, and so a caller
@@ -1111,6 +1242,7 @@ def sift_bam(
     return {
         "kept": kept,
         "total": total,
+        "dropped_by_junction_rule": dropped,
         "num_contigs": len(window_bases),
         "num_junctions": len(junction_support),
         "overhanging": overhanging,
@@ -1139,14 +1271,37 @@ def _acceptance_probability(
     junction_support,
     normalize_max_cov_level,
     depth_window,
+    junction_rule=None,
+    usable_junctions=None,
 ):
+    """The chance of keeping `read`; 0 when junction_rule leaves it out."""
     if normalize_max_cov_level <= 0:
         return 1.0
 
+    has_unusable = False
     for junction in _read_junctions(read):
-        if junction_support[(contig, junction)] < normalize_max_cov_level:
-            # scarce junction: keep every read carrying it so its support is exact
+        support = junction_support[(contig, junction)]
+        if support >= normalize_max_cov_level:
+            continue
+        # scarce junction: keep every read carrying it so its support is exact
+        if junction_rule is None:
             return 1.0
+        key = (contig, junction, Util_funcs.transcribed_strand(read))
+        usable = usable_junctions.get(key)
+        if usable is None:
+            # the bases either side of the intron: the last of one exon, first of the next
+            depth_beside = max(
+                window_bases[(base - anchor) // depth_window] / depth_window
+                for base in (junction[0] - 1, junction[1])
+            )
+            usable = usable_junctions[key] = junction_rule.is_usable(
+                contig, junction, key[2], support, depth_beside
+            )
+        if usable:
+            return 1.0
+        has_unusable = True
+    if has_unusable:
+        return 0.0
 
     depths = []
     for block_lend, block_rend in read.get_blocks():

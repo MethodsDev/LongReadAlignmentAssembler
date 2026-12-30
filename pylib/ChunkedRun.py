@@ -4073,6 +4073,9 @@ def _process_unit(
         )
 
     norm_bam = unit["norm_bam"]
+    junction_args, junction_rule_token = Util_funcs.normalizer_junction_rule(
+        "{}.fa".format(prefix), unit["gtf"]
+    )
     quant_upstream_token = chain_token(
         # maxintron is passed to the normalizer below, so it decides these
         # contents and has to name them. So does min_per_id: the normalizer
@@ -4096,7 +4099,8 @@ def _process_unit(
             Util_funcs.file_identity_token(rdna_mask_bed)
             if rdna_mask_bed
             else "none",
-        ),
+        )
+        + (".junc_{}".format(junction_rule_token) if junction_rule_token else ""),
         upstream_token,
     )
     norm_cmd = [
@@ -4134,6 +4138,7 @@ def _process_unit(
         norm_cmd += ["--rdna_mask_bed", rdna_mask_bed]
     if counted_mask_bed:
         norm_cmd += ["--counted_genes_mask_bed", counted_mask_bed]
+    norm_cmd += junction_args
     if ckpt.done(quant_upstream_token):
         steps.append(
             {
@@ -6191,6 +6196,9 @@ def run_baseline(
             baseline_rdna_fasta,
             cache_dir=os.path.join(bdir, "__rdna_mask_cache"),
         )
+    junction_args, junction_rule_token = Util_funcs.normalizer_junction_rule(
+        args.genome_fa, args.gtf
+    )
     norm_token = chain_token(
         # maxintron is passed to the normalizer below; it was missing here, which
         # is what let a new cap rerun the merge and then reuse this bam.
@@ -6208,7 +6216,8 @@ def run_baseline(
             Util_funcs.file_identity_token(baseline_rdna_mask_bed)
             if baseline_rdna_mask_bed
             else "none",
-        ),
+        )
+        + (".junc_{}".format(junction_rule_token) if junction_rule_token else ""),
         input_token,
     )
     norm_cmd = [
@@ -6235,6 +6244,7 @@ def run_baseline(
     ]
     if baseline_rdna_mask_bed:
         norm_cmd += ["--rdna_mask_bed", baseline_rdna_mask_bed]
+    norm_cmd += junction_args
     if ckpt.done(norm_token):
         steps.append({"step": "baseline_normalize", "reused": True, "cmd": norm_cmd})
     else:

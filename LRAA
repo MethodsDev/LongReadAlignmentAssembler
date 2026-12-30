@@ -2758,6 +2758,8 @@ def main():
                 contig_scope=contig_restriction_scope,
                 rdna_mask_bed=rdna_mask_bed_path,
                 counted_genes_mask_bed=LRAA_Globals.config["counted_genes_mask_bed"],
+                genome_fa=genome_fasta_filename,
+                gtf=input_gtf,
             )
             logger.info(
                 "splice-graph evidence will use normalized BAM: %s", bam_file_for_sg
@@ -3486,6 +3488,8 @@ def _normalize_bam_for_splice_graph(
     contig_scope=None,
     rdna_mask_bed=None,
     counted_genes_mask_bed=None,
+    genome_fa=None,
+    gtf=None,
 ):
     if normalize_max_cov_level <= 0:
         return input_bam
@@ -3559,6 +3563,7 @@ def _normalize_bam_for_splice_graph(
 
     max_intron_length = int(LRAA_Globals.config["max_intron_length"])
     scope = sorted(set(contig_scope)) if contig_scope else None
+    junction_args, junction_rule_token = Util_funcs.normalizer_junction_rule(genome_fa, gtf)
     cache_stem = Util_funcs.splice_graph_norm_cache_stem(
         base_root,
         normalize_max_cov_level,
@@ -3572,6 +3577,7 @@ def _normalize_bam_for_splice_graph(
         scope,
         rdna_mask_bed,
         counted_genes_mask_bed,
+        junction_rule_token,
     )
     normalized_path = cache_path / f"{cache_stem}.bam"
     checkpoint_path = normalized_path.parent / (normalized_path.name + ".ok")
@@ -3676,6 +3682,7 @@ def _normalize_bam_for_splice_graph(
         ]
         if counted_genes_mask_bed:
             cmd += ["--counted_genes_mask_bed", str(counted_genes_mask_bed)]
+        cmd += junction_args
         logger.info(
             "Running splice-graph BAM normalization: %s",
             (

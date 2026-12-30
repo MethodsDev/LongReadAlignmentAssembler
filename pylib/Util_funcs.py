@@ -842,6 +842,33 @@ def file_identity_token(path):
     return get_hash_code(identity)[:12]
 
 
+def normalizer_junction_rule(genome_fa, gtf=None):
+    """(arguments for normalize_bam_by_strand.py, token for a cache name) for the config's
+    rule on which rare junctions keep their reads at extreme depth
+    (normalize_junction_min_frac_of_depth); ([], None) when it is off."""
+    min_frac = LRAA_Globals.config.get("normalize_junction_min_frac_of_depth")
+    if min_frac is None:
+        return [], None
+    min_reads = int(LRAA_Globals.config["min_intron_support"])
+    if not LRAA_Globals.config["require_canonical_splice_motif"]:
+        genome_fa = None
+    args = [
+        "--junction_min_frac_of_depth", str(min_frac),
+        "--junction_min_reads", str(min_reads),
+    ]
+    if genome_fa:
+        args += ["--genome_fa", os.path.abspath(genome_fa)]
+    if gtf:
+        args += ["--gtf", os.path.abspath(gtf)]
+    token = "drop{:g}_{}_{}_{}".format(
+        float(min_frac),
+        min_reads,
+        "motif" if genome_fa else "nomotif",
+        file_identity_token(gtf) if gtf else "nogtf",
+    )
+    return args, token
+
+
 def splice_graph_norm_cache_stem(
     base_root,
     normalize_max_cov_level,
@@ -855,6 +882,7 @@ def splice_graph_norm_cache_stem(
     scope,
     rdna_mask_bed,
     counted_genes_mask_bed=None,
+    junction_rule_token=None,
 ):
     """Name for a normalized bam and its work directory.
 
@@ -915,8 +943,9 @@ def splice_graph_norm_cache_stem(
     same reason window_origin renders "none": a caller that forgot to pass a
     real path must not collide with one that legitimately has no mask.
 
-    ``counted_genes_mask_bed`` (CountedGenes) decides the same thing. It is the one
-    optional field: it is named only when set, so runs without it keep their names.
+    ``counted_genes_mask_bed`` (CountedGenes) decides the same thing. It is optional: it
+    is named only when set, so runs without it keep their names. Likewise
+    ``junction_rule_token`` (normalizer_junction_rule).
     """
     if scope is None:
         scope_token = "none"
@@ -960,7 +989,8 @@ def splice_graph_norm_cache_stem(
             ".counted{}".format(file_identity_token(counted_genes_mask_bed))
             if counted_genes_mask_bed
             else ""
-        ),
+        )
+        + (".junc{}".format(junction_rule_token) if junction_rule_token else ""),
         file_identity_token(source_bam),
     )
 

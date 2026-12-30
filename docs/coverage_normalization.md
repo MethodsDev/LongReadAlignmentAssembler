@@ -73,7 +73,7 @@ default it keeps the first-aligned-base anchor and no chunk grid can match it.
 | condition | `p` | rationale |
 |---|---|---|
 | local depth ≤ target | 1 | coverage is already at or below what the graph needs |
-| read carries a junction with support < target | 1 | preserve scarce evidence exactly |
+| read carries a usable junction with support < target | 1 | preserve scarce evidence exactly |
 | otherwise | `target / local_depth` | thin toward the target |
 
 `local_depth` is the **median** window depth across the read's aligned blocks. The median keeps
@@ -86,6 +86,18 @@ this design removes.
 
 The first rule is what makes this a normalization rather than a downsampling: wherever coverage
 already sits below the target, every read passes through untouched.
+
+"Usable" matters only at extreme depth (`normalize_junction_min_frac_of_depth`, default 0.0001).
+Where that fraction of the read depth beside a junction amounts to `min_intron_support` reads
+(20,000x at the defaults), a scarce junction must be annotated in the input GTF, or be in at least
+that fraction of the depth and have a splice motif on its reads' strand (when
+`require_canonical_splice_motif` is on). Depth is measured in the windows holding the exon bases on
+either side of the intron. Below that depth every scarce junction is usable. At the deepest loci most
+distinct junctions are alignment noise.
+
+A read whose scarce junctions are all unusable is left out of the normalized BAM. It is not thinned:
+a survivor would carry the weight of the unspliced reads around it, and a junction seen in one read
+would count as hundreds. Quantification still sees the read. `None` turns the test off.
 
 The second rule buys exactness where it matters most. Without it, a junction with 156 reads at a
 locus retained at 11% would be judged on about a dozen, and the frequency test that decides
@@ -455,6 +467,10 @@ per-(read, transcript) 3'-end agreement weight and is unrelated to `XW`.
 | `--min_per_id` | 0 | percent-identity floor; must match the consumer's `min_per_id` (97 in HiFi mode, else 80). 0 disables. |
 | `--min_mapping_quality` | 0 | MAPQ floor; must match whichever value the consumer will actually enforce, which under the quant stage is `--min_mapping_quality_for_final_quant` rather than `--min_mapping_quality`. Bites hardest when set, since multimapping reads carry MAPQ 0 at exactly the paralogous loci where thinning decisions matter. 0 disables. |
 | `--max_intron_length` | `config` | alignments containing a longer intron are dropped at the strand split; 0 or negative disables |
+| `--junction_min_frac_of_depth` | unset | at extreme depth, drop reads whose only scarce junctions have less than this fraction of the depth beside them or no splice motif. LRAA passes `normalize_junction_min_frac_of_depth` (0.0001). Unset: every scarce junction keeps its reads |
+| `--junction_min_reads` | 2 | extreme depth is where the fraction amounts to this many reads; LRAA passes `min_intron_support` |
+| `--genome_fa` | unset | genome for the splice motif test of such a junction. Unset: no motif test |
+| `--gtf` | unset | annotation whose introns always pass |
 | `--window_origin` | unset | absolute coordinate of the input's position 0; pins the window grid to the absolute grid. Unset: anchored on the contig's first aligned base |
 | `--input_is_single_strand` | off | the input is already orientation-pure: normalize it directly, skipping the strand split and the merge |
 

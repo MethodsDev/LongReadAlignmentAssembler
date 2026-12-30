@@ -645,3 +645,125 @@ def test_compounded_weights_estimate_the_original_library(tmp_path):
     assert weighted == pytest.approx(truth, rel=0.15), (
         f"weighted total {weighted} should estimate the {truth} input records"
     )
+
+# ---- JunctionRule: reads of unusable rare junctions are left out at extreme depth
+
+
+@pytest.fixture
+def noisy(tmp_path):
+    """8,000 unspliced reads over 10,100-10,450 with, spliced out of them:
+
+    good    : 12 reads, GT-AG
+    nomotif : 12 reads, no motif
+    antis   : 12 reads, the motif of the other strand
+    rare    : 3 reads, GT-AG, under 0.1% of the depth
+    known   : 1 read, no motif, annotated
+    mixed   : 1 read, a "nomotif" junction then a "good"-like one of its own (12 reads)
+    shallow : 1 read, no motif, where depth is low
+    """
+    header = _header()
+    seq = ["A"] * CONTIG_LEN
+    reads = [_read(header, f"deep{i}", 10100 + (i % 50), f"{READ_LEN}M") for i in range(8000)]
+    introns = {}
+
+    def add(name, n, left, right, motif):
+        introns[name] = (left, right)
+        if motif:
+            seq[left:left + 2], seq[right - 2:right] = motif[:2], motif[2:]
+        for i in range(n):
+            reads.append(_read(header, f"{name}{i}", left - 250, f"250M{right - left}N100M"))
+
+    add("good", 12, 10370, 12370, "GTAG")
+    add("nomotif", 12, 10373, 13373, None)
+    add("antis", 12, 10376, 14376, "CTAC")
+    add("rare", 3, 10382, 16382, "GTAG")
+    add("known", 1, 10385, 17385, None)
+    add("shallow", 1, 100300, 102000, None)
+    # a junk junction upstream of the good one, both in deep sequence
+    reads.append(_read(header, "mixed0", 10110, "50M100N110M2000N100M"))
+    src, fa, gtf = tmp_path / "in.bam", tmp_path / "g.fa", tmp_path / "a.gtf"
+    _write_bam(src, reads)
+    fa.write_text(">{}\n{}\n".format(CONTIG, "".join(seq)))
+    pysam.faidx(str(fa))
+    left, right = introns["known"]
+    gtf.write_text("".join(
+        '{}\tx\texon\t{}\t{}\t.\t+\t.\tgene_id "g"; transcript_id "t";\n'.format(CONTIG, a, b)
+        for a, b in ((left - 99, left), (right + 1, right + 100))
+    ))
+    return src, fa, gtf
+
+
+def _kept(noisy, tmp_path, frac, use_gtf=True, use_fa=True, min_reads=2):
+    src, fa, gtf = noisy
+    out = tmp_path / "out.bam"
+    rule = None if frac is None else norm.JunctionRule(
+        frac, min_reads, genome_fa=str(fa) if use_fa else None,
+        gtf=str(gtf) if use_gtf else None,
+    )
+    stats = norm.sift_bam(str(src), str(out), 100, 100, 42, junction_rule=rule)
+    kept = _load(out)
+    # every spliced read that is kept is kept outright
+    assert all(w == pytest.approx(1) for r, (w, _) in kept.items() if not r.startswith("deep"))
+    names = ("good", "nomotif", "antis", "rare", "known", "mixed", "shallow")
+    return {k: sum(r.startswith(k) for r in kept) for k in names}, stats, kept
+
+
+ALL_KEPT = {"good": 12, "nomotif": 12, "antis": 12, "rare": 3, "known": 1, "mixed": 1,
+            "shallow": 1}
+
+
+def test_without_a_rule_every_rare_junction_keeps_its_reads(noisy, tmp_path):
+    n, stats, _ = _kept(noisy, tmp_path, None)
+    assert n == ALL_KEPT and stats["dropped_by_junction_rule"] == 0
+
+
+def test_unusable_junctions_are_dropped_at_extreme_depth_only(noisy, tmp_path):
+    n, stats, _ = _kept(noisy, tmp_path, 0.001)  # extreme from 2,000x; 8,000x here
+    assert n == {"good": 12, "nomotif": 0, "antis": 0, "rare": 0, "known": 1, "mixed": 1,
+                 "shallow": 1}
+    assert stats["dropped_by_junction_rule"] == 27
+
+
+def test_below_extreme_depth_the_rule_changes_nothing(noisy, tmp_path):
+    without = _kept(noisy, tmp_path, None)[2]
+    n, stats, kept = _kept(noisy, tmp_path, 0.0001)  # extreme from 20,000x
+    assert n == ALL_KEPT and stats["dropped_by_junction_rule"] == 0
+    assert kept == without
+
+
+def test_no_junction_gains_support_from_thinning(noisy, tmp_path):
+    """A junk junction's surviving read must not stand for the reads around it."""
+    from collections import Counter
+
+    true, weighted = Counter(), Counter()
+    for _, junctions in _load(noisy[0]).values():
+        true.update(junctions)
+    for w, junctions in _kept(noisy, tmp_path, 0.001)[2].values():
+        for j in junctions:
+            weighted[j] += w
+    assert weighted and all(weighted[j] <= true[j] + 1e-3 for j in weighted)
+
+
+def test_annotation_and_motif_tests_are_optional(noisy, tmp_path):
+    assert _kept(noisy, tmp_path, 0.001, use_gtf=False)[0]["known"] == 0
+    n = _kept(noisy, tmp_path, 0.001, use_fa=False)[0]
+    assert n["nomotif"] == 12 and n["antis"] == 12 and n["rare"] == 0
+
+
+def test_the_junction_rule_names_the_cached_bam(source_bam, tmp_path, monkeypatch):
+    import LRAA_Globals
+    import Util_funcs
+
+    def stem():
+        _, token = Util_funcs.normalizer_junction_rule("g.fa", None)
+        return Util_funcs.splice_graph_norm_cache_stem(
+            "s", 1000, str(source_bam), 200000, 0, 0, 100, 42, 0, None, None, None, token)
+
+    key = "normalize_junction_min_frac_of_depth"
+    names = []
+    for value in (None, 0.0001, 0.001):
+        monkeypatch.setitem(LRAA_Globals.config, key, value)
+        names.append(stem())
+    assert len(set(names)) == 3
+    monkeypatch.setitem(LRAA_Globals.config, key, None)
+    assert Util_funcs.normalizer_junction_rule("g.fa", None) == ([], None)

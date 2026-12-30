@@ -1285,6 +1285,15 @@ config = {
     ##########
     # assembly
     "normalize_max_cov_level": 1000,
+    # Normalization keeps every read of a junction seen in fewer reads than the target
+    # depth, so that its support is exact. At extreme depth (MALAT1 in single cells)
+    # nearly all such junctions are alignment noise and would fill the normalized bam, so
+    # where this fraction of the read depth beside a junction amounts to min_intron_support
+    # reads (20,000x at the defaults), a rare junction must be annotated, or have at least
+    # this fraction of the depth and a splice motif (require_canonical_splice_motif).
+    # Reads whose rare junctions all fail are left out of the normalized bam; they are
+    # still quantified. None: every rare junction keeps its reads.
+    "normalize_junction_min_frac_of_depth": 0.0001,
     "restrict_asm_to_collapse": True,  # if True, no chaining of overlapping/extended paths
     #
     # Splice-graph admission and reconstruction passes. Defaults keep stock behavior;
