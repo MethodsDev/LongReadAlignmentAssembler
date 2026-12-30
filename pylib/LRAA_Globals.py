@@ -960,8 +960,8 @@ config = {
     # site identification (Splice_graph._incorporate_PolyA_objects), rather than letting
     # it through to be judged later at transcript filtering.
     #
-    #   "always"       -- delete in every graph. Behaviour up to v0.34.0.
-    #   "spliced_only" -- DEFAULT. Delete in the ME (spliced) graph, KEEP in the SE
+    #   "always"       -- DEFAULT (and the behaviour up to v0.34.0). Delete in every graph.
+    #   "spliced_only" -- the default from v0.35.0 to v0.54.0. Delete in the ME (spliced) graph, KEEP in the SE
     #                     (monoexonic) graph built separately by build_SE_transcripts.
     #   "never"        -- keep everywhere. NOT recommended: it rewrites the ME graph
     #                     too, spawning competing spliced 3'-variants. Measured on
@@ -995,7 +995,41 @@ config = {
     # Measured "spliced_only" vs "always": se_antisense 124 -> 59 (chr20) and
     # 100 -> 51 (chr22); ALL spliced output unchanged to the model on chr22
     # (4,252 both ways), ISM +1%, 8-15 FSM reference isoforms lost of ~1,500.
-    "reject_internally_primed_polyA_sites": "spliced_only",
+    #
+    # "always" is the default since v0.99.0. A single-exon isoform no longer has to end at
+    # a site to be bounded (SE_model_trim_min_depth_frac), and one with a called TSS is
+    # kept wherever its reads end, so the primed sites are not needed as termini; kept,
+    # they cut MALAT1 and NEAT1 into pieces that were then all deleted.
+    "reject_internally_primed_polyA_sites": "always",
+    # ---- Single-exon (SE) graph and models (SEGraphRules.py) ----
+    # Unspliced reads over spliced isoforms' exons stay out of the SE graph
+    # (min_SE_read_ME_exon_overlap_pct) unless the unspliced depth over the read exceeds
+    # this many times the spliced depth; a read contained in one spliced exon still
+    # stays out, except from a strong capped start. The same ratio decides which spliced
+    # models are too weak to count against a single-exon one. None: no exemption.
+    "SE_graph_min_depth_ratio_over_spliced": 5,
+    # Drop an SE-graph polyA site where fewer than this share of the reads reaching it end.
+    "SE_graph_min_polyA_read_share": 0.1,
+    # A primed site kept for its polyA signal must also have polyA_IP_veto_spare_PAS_
+    # min_dominance times the reads of any polyA site of a spliced isoform over it.
+    "SE_graph_primed_polyA_vs_spliced_sites": True,
+    # Build SE isoforms only from reads assigned a TSS or a polyA site.
+    "SE_graph_require_end_on_path": True,
+    # What a novel single-exon model must show (SEGraphRules.filter_by_end_evidence).
+    "SE_model_require_end_evidence": True,
+    "SE_model_min_share_ending": 0.5,
+    "SE_model_min_cap_frac_TSS_only": 0.4,
+    # A 3' end that looks internally primed, kept for its polyA signal, needs a TSS too.
+    "SE_model_primed_end_requires_TSS": True,
+    # A called TSS is enough for require_terminal_evidence_for_monoexonic, and exempts a
+    # single-exon model from deletion for an internally primed 3' end.
+    "SE_model_TSS_is_end_evidence": True,
+    # A model with a TSS and a polyA site skips the read-stacking filters
+    # (min_monoexonic_read_span_peak_frac, min_monoexonic_adjusted_TPM_ratio).
+    "SE_model_both_ends_skip_shape_filters": True,
+    # A model with one called end is cut where its reads' depth, walking from that end,
+    # falls below this fraction of its peak. None: not cut.
+    "SE_model_trim_min_depth_frac": 0.05,
     # Whether the ME (spliced) graph may emit SINGLE-EXON models.
     #
     # The ME graph is fed only reads with an intron in their CIGAR

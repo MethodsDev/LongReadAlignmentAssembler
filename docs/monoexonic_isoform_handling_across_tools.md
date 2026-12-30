@@ -310,7 +310,7 @@ Grounded in this repository (`pylib/`, `LRAA`):
 - **Genomic internal priming.** `Util_funcs.looks_internally_primed(contig_seq_str, position, strand)`
   is applied at PolyA-site identification in `Splice_graph._incorporate_PolyA_objects`, with
   `restrict_internal_priming_filter_to_monoexonic = True`, a reference-3'-end reprieve, and a
-  `reject_internally_primed_polyA_sites` policy defaulting to `"spliced_only"`.
+  `reject_internally_primed_polyA_sites` policy defaulting to `"always"` (both graphs; `"spliced_only"` before v0.99.0).
 - **Quantification is EM** (`Quantify.py`), unlike all three tools above.
 
 ### Where LRAA is distinctive

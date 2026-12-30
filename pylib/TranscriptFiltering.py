@@ -10,6 +10,7 @@ import Util_funcs
 from Quantify import Quantify
 from collections import defaultdict
 import LRAA_Globals
+import SEGraphRules
 from LRAA_Globals import SPACER, DEBUG
 import logging
 from math import log
@@ -382,6 +383,10 @@ def filter_monoexonic_isoforms_by_adjusted_TPM_ratio(
             transcripts_retained.append(transcript)
             continue
 
+        if SEGraphRules.spared_shape_filters(transcript):
+            transcripts_retained.append(transcript)
+            continue
+
         spans = _collect_supporting_read_spans(transcript, read_name_to_span)
         model_lend, model_rend = transcript.get_coords()
         model_length = model_rend - model_lend + 1
@@ -448,7 +453,13 @@ def filter_monoexonic_isoforms_by_read_span_coherence(
             transcripts_retained.append(transcript)
             continue
 
+        if SEGraphRules.spared_shape_filters(transcript):
+            transcripts_retained.append(transcript)
+            continue
+
         spans = _collect_supporting_read_spans(transcript, read_name_to_span)
+        if not reference_model_reprieved(transcript):
+            SEGraphRules.trim_open_end(transcript, spans)
 
         peak_frac = _peak_overlapping_read_fraction(spans)
 
@@ -554,7 +565,13 @@ def filter_monoexonic_isoforms_by_terminal_evidence(transcripts):
             continue
 
         reason = None
-        if transcript.has_PolyA():
+        if (
+            LRAA_Globals.config.get("SE_model_TSS_is_end_evidence", True)
+            and SEGraphRules.active()
+            and transcript.has_TSS()
+        ):
+            reason = "TSS"
+        elif transcript.has_PolyA():
             reason = "inferred_polyA_site"
         elif transcript.has_polyA_signal():
             reason = "genomic_PAS_motif"
@@ -1892,6 +1909,17 @@ def filter_internally_primed_transcripts(
             continue
 
         if restrict_filter_to_monoexonic and not transcript.is_monoexonic():
+            retained_transcripts.append(transcript)
+            continue
+
+        # A single-exon model with a called TSS stands on its start: its reads are real
+        # and worth counting even where their 3' ends were primed inside the gene (MALAT1).
+        if (
+            transcript.is_monoexonic()
+            and LRAA_Globals.config.get("SE_model_TSS_is_end_evidence", True)
+            and SEGraphRules.active()
+            and transcript.has_TSS()
+        ):
             retained_transcripts.append(transcript)
             continue
 

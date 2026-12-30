@@ -23,6 +23,7 @@ def _build_transcript(transcript_id, exons, strand="+"):
     transcript = Transcript("chr1", exons, strand)
     transcript.set_gene_id("g1")
     transcript.set_transcript_id(transcript_id)
+    transcript.set_boundary_annotations((False, False, None, None))
     return transcript
 
 

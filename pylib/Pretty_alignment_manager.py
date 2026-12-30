@@ -7,6 +7,7 @@ import hashlib
 import json
 import pysam
 import LRAA_Globals
+import SEGraphRules
 import logging
 from Pretty_alignment import Pretty_alignment
 import Splice_graph
@@ -533,7 +534,7 @@ class Pretty_alignment_manager:
                 extra={"n": len(pretty_alignments)},
             )
             pretty_alignments = self.apply_SE_read_encapsulation_mask(
-                pretty_alignments, SE_read_encapsulation_mask
+                pretty_alignments, SE_read_encapsulation_mask, bam_file
             )
             self._log_mem("after apply_SE_read_encapsulation_mask", extra={"n": len(pretty_alignments)})
 
@@ -546,12 +547,15 @@ class Pretty_alignment_manager:
             for reason, read_names in self._last_discarded_read_names_by_reason.items()
         }
 
-    def apply_SE_read_encapsulation_mask(self, pretty_alignments, SE_read_encapsulation_mask):
+    def apply_SE_read_encapsulation_mask(
+        self, pretty_alignments, SE_read_encapsulation_mask, bam_file=None
+    ):
 
         # apply the SE read encapsulation mask
         # exclude those SE alignments that have substantial overlap with exons of multi-exon isoforms.
         # Uses percentage-based overlap: if >= min_SE_read_ME_exon_overlap_pct of the SE read length
-        # overlaps with any ME exon, the SE read is filtered out.
+        # overlaps with any ME exon, the SE read is filtered out, unless the unspliced reads
+        # far outnumber the spliced ones there (SEGraphRules.read_mask_exemption).
 
         import LRAA_Globals
 
@@ -591,6 +595,10 @@ class Pretty_alignment_manager:
                 n_exons_masking,
             )
 
+        mask_exempt = SEGraphRules.read_mask_exemption(
+            self._splice_graph, pretty_alignments, bam_file, exon_itree
+        )
+
         # the verdict depends on the span alone, and deep loci repeat spans
         span_filtered = dict()
 
@@ -612,7 +620,12 @@ class Pretty_alignment_manager:
             should_filter = False
             # intervaltree expects either a point lookup tree[point] or a slice tree[start:stop]
             # Here we want all exons overlapping the alignment span
-            for exon_interval in exon_itree[align_lend:align_rend + 1]:
+            exons_over = (
+                ()
+                if mask_exempt is not None and mask_exempt(align_lend, align_rend)
+                else exon_itree[align_lend:align_rend + 1]
+            )
+            for exon_interval in exons_over:
                 exon_lend = exon_interval.begin
                 exon_rend = exon_interval.end - 1  # convert from half-open to inclusive
 

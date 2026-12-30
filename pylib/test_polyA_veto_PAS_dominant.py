@@ -97,6 +97,7 @@ def test_reference_endorsement_takes_precedence():
 def test_deferred_policy_graph_keeps_the_site_unflagged():
     """SE graph under spliced_only: the veto never deletes there, so nothing is provisional
     and the site is not subject to the dominance rule."""
+    LRAA_Globals.config["reject_internally_primed_polyA_sites"] = "spliced_only"
     sites = _incorporate(_sg(_contig(), restrict="SE"), {1000: 40})
     assert list(sites) == [1000]
     assert not sites[1000].is_pas_provisional()

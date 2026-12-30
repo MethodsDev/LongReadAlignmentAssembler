@@ -63,9 +63,10 @@ STAMP = $(abspath ../../../util/misc/stamp_unit_xw.py)
 test: test_nonstreaming test_streaming
 
 # See the comment above: isolates this fixture from the v0.37.0 monoexonic 3'-end gate.
+# and from the end evidence single-exon models need since v0.99.0 (its reads have no called ends).
 ISOLATE = isolate_cell_gate.json
-$(ISOLATE):
-	echo '{"require_terminal_evidence_for_monoexonic": false}' > $@
+$(ISOLATE): Makefile
+	echo '{"require_terminal_evidence_for_monoexonic": false, "SE_graph_require_end_on_path": false, "SE_model_require_end_evidence": false}' > $@
 
 test_nonstreaming: $(ISOLATE)
 	rm -rf run_nonstreaming

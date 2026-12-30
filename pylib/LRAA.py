@@ -15,6 +15,7 @@ from MultiPath import MultiPath
 from MultiPathCounter import MultiPathCounter
 from LRAA_Globals import SPACER
 import LRAA_Globals
+import SEGraphRules
 from MultiPathGraph import MultiPathGraph
 from Vertex import Vertex
 from Transcript import Transcript
@@ -620,6 +621,8 @@ class LRAA:
                         pass
         except Exception:
             pass
+
+        SEGraphRules.drop_unanchored_paths(mp_counter, self._splice_graph)
 
         multipath_graph = MultiPathGraph(
             mp_counter,

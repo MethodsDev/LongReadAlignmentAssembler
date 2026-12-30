@@ -263,7 +263,7 @@ class _MaskTranscript:
         return self._exon_segments
 
 
-def test_two_different_SE_masks_do_not_share_a_cached_result(tmp_path):
+def test_two_different_SE_masks_do_not_share_a_cached_result(tmp_path, monkeypatch):
     """Nothing on disk may depend on the SE encapsulation mask.
 
     The mask is the multi-exon transcript set the run assembled, so it differs between
@@ -277,6 +277,8 @@ def test_two_different_SE_masks_do_not_share_a_cached_result(tmp_path):
     writes nothing new, which is what makes a collision unreachable rather than merely
     avoided.
     """
+    # the graph here is a bare one, without the contig its depth rule reads
+    monkeypatch.setitem(LRAA_Globals.config, "SE_graph_min_depth_ratio_over_spliced", None)
     cache_dir = tmp_path / "cache"
     bam_path = tmp_path / "reads.bam"
     _write_bam(

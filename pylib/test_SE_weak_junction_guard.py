@@ -116,6 +116,8 @@ def test_mask_keeps_readthrough_reads_of_a_weak_model_only(config):
     # SEPHS2 shape: a long exon holds most of each unspliced read, a short intron
     exons, intron = [(101, 400), (421, 500)], (401, 420)
     mgr = Pretty_alignment_manager.__new__(Pretty_alignment_manager)
+    mgr._splice_graph = None
+    config(SE_graph_min_depth_ratio_over_spliced=None)  # its own tests: test_SE_graph_rules
     reads = [_SE_read(110, 450) for _ in range(100)]  # 85% inside the first exon
     config(SE_mask_max_readthrough_to_junction_ratio=10, min_SE_read_ME_exon_overlap_pct=50)
     kept = mgr.apply_SE_read_encapsulation_mask(reads, [_Model(exons, {intron: 2})])

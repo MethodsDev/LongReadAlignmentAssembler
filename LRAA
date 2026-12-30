@@ -45,6 +45,7 @@ from IsoformReadRescue import (
 )
 from ResourceMonitor import ResourceMonitor, summarize_resource_log
 import TranscriptFiltering
+import SEGraphRules
 import ReferenceSupport
 import Util_funcs
 import CpuBudget
@@ -3103,6 +3104,11 @@ _SPLICE_GRAPH_CONFIG_KEYS = [
     "junction_clean_window",
     "junction_clean_max_locus_ratio",
     "junction_clean_container_margin_nt",
+    # The SE graph's reads, polyA sites and paths (SEGraphRules).
+    "SE_graph_min_depth_ratio_over_spliced",
+    "SE_graph_min_polyA_read_share",
+    "SE_graph_primed_polyA_vs_spliced_sites",
+    "SE_graph_require_end_on_path",
 ]
 
 
@@ -7912,6 +7918,15 @@ def run_transcript_assembly(
             contig_acc, contig_strand,
         ) or None
 
+    SE_end_evidence = SE_sites.pop("end_evidence", None)
+    if SE_transcripts:
+        TranscriptFiltering.annotate_polyA_signal(
+            SE_transcripts, contig_seq_str, contig_strand
+        )
+        SE_transcripts = SEGraphRules.filter_before_combining(
+            SE_transcripts, ME_transcripts or [], SE_input_transcripts or [], SE_end_evidence
+        ) or None
+
     fixed_sites = None
     # combined_graph_reuse_ME_graph: the ME graph, kept, becomes the combined graph
     sg_reused = ME_sites.pop("graph", None)
@@ -8587,9 +8602,10 @@ def run_transcript_assembly(
                 transcripts
             )
         )
+        transcripts = SEGraphRules.filter_by_end_evidence(transcripts, SE_end_evidence)
         if len(transcripts) != num_before:
             logger.info(
-                f"[{contig_acc}{contig_strand}] monoexonic 3'-end evidence: {num_before} -> {len(transcripts)} transcripts"
+                f"[{contig_acc}{contig_strand}] monoexonic end evidence: {num_before} -> {len(transcripts)} transcripts"
             )
         if len(transcripts) < 1:
             logger.info(
@@ -9384,6 +9400,9 @@ def build_SE_transcripts(
             ),
             pad=1,
         )
+
+    if site_sink is not None:
+        site_sink["end_evidence"] = SEGraphRules.EndEvidence(sg_SE)
 
     # Incorporate reference transcripts if provided
     lraa_SE_obj = LRAA(

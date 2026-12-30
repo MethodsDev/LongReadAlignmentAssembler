@@ -23,9 +23,23 @@ mouse). The cluster-guided single-cell outputs are gone.
 - A single-exon model overlapping spliced models on its strand is dropped when its read support is
   under min_SE_to_overlapping_ME_support_ratio (default 0.05) of the best-supported one. Models
   overlapping a single-exon reference transcript are exempt; 0 turns the filter off.
-- A single-exon model needs a called PolyA site or a polyA signal in the genome just upstream of its
-  3' end. A polyA tail in a supporting read no longer counts (config
-  max_dist_tail_evidence_to_terminus is gone).
+- Single-exon isoforms are built from a graph that represents them better, and must show end evidence:
+  - Unspliced reads over a spliced isoform's exons enter the single-exon graph when they are more than
+    SE_graph_min_depth_ratio_over_spliced (5) times as deep as the spliced reads there. Reads contained in
+    one spliced exon still stay out, except from a strong capped start.
+  - Internally primed PolyA sites are now removed from the single-exon graph as well
+    (reject_internally_primed_polyA_sites "always"), with the same exceptions as in the spliced graph. One
+    kept for its polyA signal must also dominate the PolyA sites of the spliced isoforms over it
+    (SE_graph_primed_polyA_vs_spliced_sites). A site where under SE_graph_min_polyA_read_share (0.1) of the
+    reads reaching it end is dropped.
+  - Isoforms are built only from reads assigned a TSS or a PolyA site (SE_graph_require_end_on_path), and an
+    isoform with one called end is cut where its reads run out (SE_model_trim_min_depth_frac).
+  - A novel single-exon isoform needs a TSS, a PolyA site, or a polyA signal in the genome just upstream of
+    its 3' end. With only one of the two ends called, that end must also hold up against the reads and the
+    spliced isoforms around it (SE_model_require_end_evidence). A polyA tail in a supporting read no longer
+    counts (config max_dist_tail_evidence_to_terminus is gone).
+  - A single-exon isoform with a called TSS is kept when its 3' end looks internally primed
+    (SE_model_TSS_is_end_evidence); one without a TSS is not.
 - Internal priming: a 3' end also counts as internally primed with 7 or more A's, or six in a row,
   in the 10 bases downstream (config internal_priming_polyASite_rule, default true).
 - Cell-type aware discovery in single-cell mode, on when a cell cluster table is given

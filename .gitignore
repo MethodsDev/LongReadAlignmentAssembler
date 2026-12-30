@@ -63,6 +63,14 @@ testing/end_placement/**
 !testing/end_placement/check_end_placement.py
 !testing/end_placement/data/
 !testing/end_placement/data/*
+!testing/malat1_unspliced/
+testing/malat1_unspliced/**
+!testing/malat1_unspliced/Makefile
+!testing/malat1_unspliced/README.md
+!testing/malat1_unspliced/check_malat1.py
+!testing/malat1_unspliced/strip_cap.py
+!testing/malat1_unspliced/data/
+!testing/malat1_unspliced/data/*
 !testing/ref_splice_pattern_reprieve/
 testing/ref_splice_pattern_reprieve/**
 !testing/ref_splice_pattern_reprieve/Makefile

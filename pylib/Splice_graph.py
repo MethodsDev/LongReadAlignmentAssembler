@@ -16,6 +16,7 @@ import LRAA_Globals
 import Util_funcs
 import JunctionQuality
 import SiteClusters
+import SEGraphRules
 import statistics
 from TSS_cap_calibration import cap_call, genomic_G_run_at_start
 
@@ -443,6 +444,9 @@ class Splice_graph:
             and LRAA_Globals.config.get("SE_subtract_intronic_background", True)
             and SE_read_encapsulation_mask
         ):
+            # the depth as sequenced: SEGraphRules compares the reads that end at a site
+            # with those that reach it
+            self._raw_base_cov = self._contig_base_cov.copy()
             self._subtract_intronic_background(
                 SE_read_encapsulation_mask, contig_acc, contig_strand
             )
@@ -2145,8 +2149,8 @@ class Splice_graph:
 
         The SE (monoexonic) graph is built separately from the ME (spliced) one --
         build_SE_transcripts constructs its own Splice_graph with
-        restrict_splice_type="SE" -- so the policy can differ between them. Under
-        "spliced_only" the monoexonic graph keeps the terminus, which is the only graph
+        restrict_splice_type="SE" -- so the policy can differ between them. "always", the
+        default, deletes in both. Under "spliced_only" the monoexonic graph keeps the terminus, which is the only graph
         that needs it in order for a single-exon model to end at the artifact and be
         caught by TranscriptFiltering; the spliced graph keeps deleting, so spliced
         reconstruction is unaffected.
@@ -2155,7 +2159,7 @@ class Splice_graph:
         config override must not silently loosen the filter.
         """
         mode = LRAA_Globals.config.get(
-            "reject_internally_primed_polyA_sites", "spliced_only"
+            "reject_internally_primed_polyA_sites", "always"
         )
         # Back-compatible with the boolean this key briefly was.
         if mode is True:
@@ -4897,6 +4901,13 @@ class Splice_graph:
             x.get_read_support() for x in PolyA_list if not x.is_pas_provisional()
         ]
         best_other = max(other_support) if other_support else 0
+        # The SE graph's components are patches of unspliced coverage, not genes: there the
+        # site must dominate the polyA sites of the spliced isoforms over it as well.
+        against_spliced = (
+            self._restrict_splice_type == "SE"
+            and SEGraphRules.active()
+            and LRAA_Globals.config.get("SE_graph_primed_polyA_vs_spliced_sites", False)
+        )
         min_dominance = (
             LRAA_Globals.config.get("polyA_IP_veto_spare_PAS_min_dominance", 0) or 0
         )
@@ -4904,7 +4915,13 @@ class Splice_graph:
         to_purge = list()
         for polyA_obj in provisional:
             support = polyA_obj.get_read_support()
-            if support >= top_support and support >= min_dominance * best_other:
+            others = best_other
+            if against_spliced:
+                others = max(
+                    others,
+                    SEGraphRules.best_spliced_polyA_support(self, polyA_obj.get_coords()[0]),
+                )
+            if support >= top_support and support >= min_dominance * others:
                 continue
             to_purge.append(polyA_obj)
 
@@ -5094,6 +5111,11 @@ class Splice_graph:
                     except Exception:
                         pass
                     last_log_t = time.time()
+
+            weak = SEGraphRules.weak_polyA_sites(self, PolyA_list)
+            if weak:
+                PolyA_list = [x for x in PolyA_list if x not in weak]
+                PolyA_to_purge = list(PolyA_to_purge) + weak
 
             if PolyA_to_purge and LRAA_Globals.config.get(
                 "site_cell_clusters_rescue_PolyA", False

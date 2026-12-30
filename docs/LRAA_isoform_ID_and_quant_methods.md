@@ -187,8 +187,19 @@ alignment, so a spliced read whose junctions fall outside a given window contrib
 blocks there, and allowing the spliced graph to emit single-exon models from such isolated
 segments produces over-long monoexonic artifacts that then mask the very reads a monoexonic
 reconstruction needs. Single-exon reconstruction is therefore routed to a separate monoexonic
-graph built over the same locus, which holds the monoexonic reads, the monoexonic confidence
-filters, and the retained internal-priming termini. Before that graph is segmented, a local
+graph built over the same locus, which holds the monoexonic reads and the monoexonic confidence
+filters.
+
+An unspliced read lying mostly within the exons of the spliced models is taken for a fragment of one of
+them and left out of the monoexonic graph. The exception is where unspliced reads dominate: a read is kept
+when the unspliced depth over its span is more than `SE_graph_min_depth_ratio_over_spliced` (default 5)
+times the spliced depth, so that a few spliced reads cannot hide a highly expressed single-exon gene. A read
+contained in one spliced exon is still left out, unless it begins at a strongly supported capped start.
+Within this graph, a PolyA site at which fewer than `SE_graph_min_polyA_read_share` (default 10%) of the
+reads reaching it end is dropped, and isoforms are built only from reads assigned a TSS or a PolyA site
+(`SE_graph_require_end_on_path`). TSS and PolyA sites of the spliced graph are not used as boundaries here.
+
+Before the monoexonic graph is segmented, a local
 intronic coverage floor is subtracted (`SE_subtract_intronic_background`, on by default):
 monoexonic reads lying wholly within introns form a near-uniform background that would otherwise
 fuse neighbouring features into a single smeared exon segment. Only bases that are intronic in
@@ -314,20 +325,34 @@ with an intron that the longer isoform lacks.
 
 Isoforms with 3' termini within 10 bp of genomic A-rich sequences (≥7 consecutive adenines) are
 flagged as potentially internally primed—artifacts from oligo-dT priming within transcripts
-rather than at genuine polyA tails. Flagged monoexonic isoforms are removed unless they match
-known 3' ends from a provided reference annotation.
+rather than at genuine polyA tails. Flagged monoexonic isoforms are removed unless they have a called
+TSS or match known 3' ends from a provided reference annotation.
 
 Internal priming is checked at two stages. During PolyA-site identification a read-derived
 candidate whose downstream genome is itself A-rich is vetoed before it can become a graph
-vertex. Under the default `reject_internally_primed_polyA_sites` policy (`spliced_only`) this
-deletion is confined to the spliced graph; the monoexonic graph keeps the terminus, because
-deleting the only 3' vertex at a locus leaves overlapping single-exon models no place to end and
-forces them to run on to the next site, absorbing the feature that should have terminated there.
-Judgement of those retained monoexonic termini is deferred to the transcript-level step
-described above, which annotates every emitted 3' end and removes the flagged monoexonic models.
-At either stage a read-derived candidate is spared when the reference annotation independently
-calls a 3' end at that position, since independent evidence of cleavage outranks genomic
-context.
+vertex, in the spliced and the monoexonic graph alike (`reject_internally_primed_polyA_sites`, default
+`always`; `spliced_only` leaves the monoexonic graph's sites to the transcript-level step described
+above, which annotates every emitted 3' end). At either stage a read-derived candidate is spared when the
+reference annotation independently calls a 3' end at that position, since independent evidence of
+cleavage outranks genomic context. A candidate with a polyadenylation signal upstream is also spared when
+it is the dominant 3' end of its graph component; in the monoexonic graph, whose components are patches of
+unspliced coverage rather than genes, it must dominate the PolyA sites of the overlapping spliced isoforms
+as well (`SE_graph_primed_polyA_vs_spliced_sites`).
+
+With primed sites gone, a monoexonic isoform may have only one called end. It is then cut where the depth of
+its reads, walking from that end, falls below `SE_model_trim_min_depth_frac` (default 5%) of its peak. What
+a novel monoexonic isoform must show (`SE_model_require_end_evidence`) depends on which ends were called:
+
+- A TSS and a PolyA site or polyadenylation signal: nothing more, unless a well-supported spliced isoform
+  starts at the same place; then it needs the signal, or most of the reads reaching its 3' end must stop
+  there. An isoform with both sites called also skips the two read-agreement filters above.
+- A TSS only: at least `SE_model_min_cap_frac_TSS_only` (default 40%) of the informative reads starting there
+  carry the cap signature, and no well-supported spliced isoform starts at the same place. In a library
+  without the cap signature a TSS alone is therefore not enough.
+- A 3' end only: at least `SE_model_min_share_ending` (default 50%) of the reads reaching the end stop there,
+  and the isoform is not simply the last exon of a spliced isoform or a piece of its intron, the latter
+  unless a polyadenylation signal lies upstream.
+- A 3' end that was spared the internal-priming check for its polyadenylation signal: a TSS as well.
 
 In the spliced graph a vetoed candidate is also spared when a polyadenylation signal
 (`polyA_signal_motifs`, by default AATAAA or ATTAAA, within `polyA_signal_window`, by default

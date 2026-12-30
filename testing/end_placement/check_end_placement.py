@@ -76,13 +76,14 @@ def near(a, b, tol=2):
 
 
 # TIGD7 (BT474 chr16, minus strand). Two first-exon acceptors (43213 and 42995) and three
-# 5' ends: 43431 (unflagged, the reads' consensus inside node 43213-43728), 43728 (TSS site)
-# and 43975. The defect fixed for v0.48.0: an extended end must stay at its read position
+# 5' ends: 43431 (unflagged, the reads' consensus inside node 43213-43728), 43728 and 43975. The defect fixed for v0.48.0: an extended end must stay at its read position
 # inside the node it reaches, not run on to that node's far edge.
+# 43728 was a called TSS up to v0.54.0, from exactly 5 reads (min_alignments_define_TSS_site),
+# 2 of them unspliced. Those no longer create a TSS (combined_graph_reuse_ME_graph).
 TIGD7_FORMS = {
     # introns (lend, rend) -> (5' end, TSS flag)
     ((40011, 43212),): (43431, "False"),
-    ((38629, 43212),): (43728, "True"),
+    ((38629, 43212),): (43728, "False"),
     ((40011, 42994),): (43975, "False"),
 }
 
