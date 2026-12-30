@@ -219,6 +219,7 @@ class Splice_graph:
     ):
 
         overlapping_exon_segments = list()
+        tracing = logger.isEnabledFor(LRAA_Globals.TRACE)
 
         for overlapping_interval in self._itree_exon_segments[
             range_lend : range_rend + 1
@@ -239,16 +240,17 @@ class Splice_graph:
                     target_range_len = range_rend - range_lend + 1
                     frac_target_range_len_overlap = overlap_len / target_range_len
 
-                    logger.log(LRAA_Globals.TRACE, 
-                        "\t\tRange {}-{} overlaps {}, overlap_len = {}, frac_feature_overlap = {:.3f}, frac_range_overlap = {:.3f}".format(
-                            range_lend,
-                            range_rend,
-                            node,
-                            overlap_len,
-                            frac_feature_len_overlap,
-                            frac_target_range_len_overlap,
+                    if tracing:
+                        logger.log(LRAA_Globals.TRACE, 
+                            "\t\tRange {}-{} overlaps {}, overlap_len = {}, frac_feature_overlap = {:.3f}, frac_range_overlap = {:.3f}".format(
+                                range_lend,
+                                range_rend,
+                                node,
+                                overlap_len,
+                                frac_feature_len_overlap,
+                                frac_target_range_len_overlap,
+                            )
                         )
-                    )
 
                     if (
                         frac_feature_len_overlap >= min_frac_feature_overlap

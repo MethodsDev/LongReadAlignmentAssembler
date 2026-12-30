@@ -535,8 +535,57 @@ class StreamingTotals:
             self.reads_zero_fraction += 1
 
 
+class ReadPathCache:
+    """Splice-graph paths by alignment shape, for one stream.
+
+    The shape is all of a read that _map_read_to_graph sees: its segments and its two end
+    clips. A clip only decides whether the end may take a nearby TSS / PolyA site
+    (max_soft_clip_at_TSS / _PolyA), so clips past both limits count as one.
+
+    At a deep locus most reads repeat a shape already mapped (89% of PBMC reads at
+    MALAT1), and mapping is the larger part of the streaming cost. Valid only while the
+    graph does not change, hence owned by one stream_assign call. Bounded: emptied when
+    full, which suits a coordinate-sorted bam, where a shape's reads come close together.
+    Callers must not modify a returned path."""
+
+    __slots__ = ("_paths", "_max_size", "_clip_cap")
+
+    def __init__(self, max_size=200000):
+        self._paths = dict()
+        self._max_size = max_size
+        self._clip_cap = 1 + max(
+            LRAA_Globals.config["max_soft_clip_at_TSS"],
+            LRAA_Globals.config["max_soft_clip_at_PolyA"],
+        )
+
+    def _clip_key(self, clip):
+        return None if clip is None else min(clip, self._clip_cap)
+
+    def path_of(self, lraa_obj, segments, left_soft_clipping, right_soft_clipping):
+        key = (
+            tuple([(segment[0], segment[1]) for segment in segments]),
+            self._clip_key(left_soft_clipping),
+            self._clip_key(right_soft_clipping),
+        )
+        try:
+            return self._paths[key]  # may be None: a shape with no path
+        except KeyError:
+            pass
+        path = lraa_obj._map_read_to_graph(
+            segments,
+            snap_nearby_boundary_features=True,
+            left_soft_clipping=left_soft_clipping,
+            right_soft_clipping=right_soft_clipping,
+        )
+        if len(self._paths) >= self._max_size:
+            self._paths.clear()
+        self._paths[key] = path
+        return path
+
+
 def streaming_read_path(
-    read, lraa_obj, splice_graph, contig_seq, try_correct_alignments=True
+    read, lraa_obj, splice_graph, contig_seq, try_correct_alignments=True,
+    path_cache=None,
 ):
     """The splice-graph path one bam record maps to, computed without retaining it.
 
@@ -561,7 +610,14 @@ def streaming_read_path(
             [pretty_alignment], splice_graph, contig_seq, quiet=True
         )
     pretty_alignment.prune_long_terminal_introns_single()
-    pretty_alignment.lighten()
+    # not lightened: it is dropped here, and lightening would look its name up
+    if path_cache is not None:
+        return path_cache.path_of(
+            lraa_obj,
+            pretty_alignment.get_pretty_alignment_segments(),
+            pretty_alignment.left_soft_clipping,
+            pretty_alignment.right_soft_clipping,
+        )
     return lraa_obj._map_read_to_graph(
         pretty_alignment.get_pretty_alignment_segments(),
         snap_nearby_boundary_features=True,
@@ -699,6 +755,7 @@ def stream_assign(
     """
     totals = StreamingTotals()
     splice_graph = lraa_obj._splice_graph
+    path_cache = ReadPathCache()
     # Read once rather than per read: this is the innermost loop of the whole mode.
     rescue_unassigned_to_targets = bool(
         LRAA_Globals.config.get("stream_reads_rescue_unassigned_to_targets", False)
@@ -714,6 +771,17 @@ def stream_assign(
     # rows") so a later read on the same path is still counted here even though its lookup
     # comes back as a plain cache hit indistinguishable from "matched no isoform".
     cross_component_ambiguous_paths = set()
+    # {path as a tuple of node ids: its canonical form} and {canonical path: the text of
+    # its rows either side of the read name}; the same few paths serve most reads
+    canonical_of = dict()
+    row_text_of = dict()
+
+    def canonical(path):
+        key = tuple(path)
+        canon = canonical_of.get(key)
+        if canon is None:
+            canon = canonical_of[key] = splice_graph.canonical_simple_path(path)
+        return canon
 
     def assign_path(read, path, count_fallback=True, sink=None):
         """Table lookup, in-stream resolution and tracking write for one path.
@@ -731,7 +799,7 @@ def stream_assign(
         way: a later genomic read landing on it did land on a path the first pass never
         saw, whoever resolved it.
         """
-        canon = splice_graph.canonical_simple_path(path)
+        canon = canonical(path)
         rows = table.lookup(canon)
         if count_fallback and canon in stream_resolved:
             totals.reads_on_stream_resolved_paths += 1
@@ -773,15 +841,24 @@ def stream_assign(
         # claim it. Written per row so the column is self-describing rather than
         # something a consumer has to infer by counting rows -- which is not even
         # valid on every path (the oversimplify writers emit one row for a tie).
-        read_is_unique = "1" if len(rows) == 1 else "0"
-        for (gene_id, transcript_id, splice_hash, num_exons, mp_id, frac, weight,
-             is_fsm) in rows:
-            tracking_fh.write(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{:.6f}\t{:.6f}\t{}\t{}\n".format(
-                    gene_id, transcript_id, splice_hash, num_exons, mp_id,
-                    read_name, frac, weight, read_is_unique, is_fsm,
+        row_text = row_text_of.get(canon)
+        if row_text is None:
+            read_is_unique = "1" if len(rows) == 1 else "0"
+            row_text = row_text_of[canon] = [
+                (
+                    "{}\t{}\t{}\t{}\t{}\t".format(
+                        gene_id, transcript_id, splice_hash, num_exons, mp_id
+                    ),
+                    "\t{:.6f}\t{:.6f}\t{}\t{}\n".format(
+                        frac, weight, read_is_unique, is_fsm
+                    ),
                 )
-            )
+                for (gene_id, transcript_id, splice_hash, num_exons, mp_id, frac,
+                     weight, is_fsm) in rows
+            ]
+        tracking_fh.write(
+            "".join([before + read_name + after for before, after in row_text])
+        )
         totals.record(rows)
         if sink is not None:
             sink.extend(rows)
@@ -866,7 +943,8 @@ def stream_assign(
             totals.reads_streamed += 1
 
             path = streaming_read_path(
-                read, lraa_obj, splice_graph, contig_seq, try_correct_alignments
+                read, lraa_obj, splice_graph, contig_seq, try_correct_alignments,
+                path_cache=path_cache,
             )
             if not path or path == SPACER:
                 totals.reads_no_path += 1
@@ -899,7 +977,7 @@ def stream_assign(
                 # would be a second, uncoordinated determination for the identical read,
                 # exactly the outcome rows_for_multipath's raise exists to prevent -- so
                 # this category is excluded from rescue regardless of the flag.
-                canon = splice_graph.canonical_simple_path(path)
+                canon = canonical(path)
                 rows = []
                 if (
                     rescuer is not None
@@ -1143,5 +1221,6 @@ def open_tracking_writer(path):
     whether it is compressed is the difference between roughly 0.3 TB and 0.05 TB.
     """
     if str(path).endswith(".gz"):
-        return gzip.open(path, "wt")
+        # level 6: half the time of the default 9 for files 4% larger
+        return gzip.open(path, "wt", compresslevel=6)
     return open(path, "wt")

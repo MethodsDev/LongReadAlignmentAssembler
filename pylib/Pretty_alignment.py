@@ -15,6 +15,27 @@ from collections import defaultdict
 logger = logging.getLogger(__name__)
 
 
+def read_position_at(read, genome_pos):
+    """The read base aligned to a genome position, both 1-based, or None when no base is
+    (an intron, a deletion, or outside the alignment). As a lookup in
+    read.get_aligned_pairs(matches_only=True), without listing every base of the read."""
+    ref = read.reference_start + 1
+    query = 1
+    for code, length in read.cigartuples:
+        if code in (0, 7, 8):  # M, =, X
+            if genome_pos < ref:
+                return None
+            if genome_pos < ref + length:
+                return query + genome_pos - ref
+            ref += length
+            query += length
+        elif code in (2, 3):  # D, N
+            ref += length
+        elif code in (1, 4):  # I, S
+            query += length
+    return None
+
+
 class Pretty_alignment:
 
     # Reduce per-instance memory by avoiding a dynamic __dict__
@@ -62,7 +83,7 @@ class Pretty_alignment:
         # prune_uncapped_alt_TSS in LRAA_Globals.
         self.five_prime_G_run = None
 
-        self.read_name =Util_funcs.get_read_name_include_sc_encoding(pysam_alignment)
+        self.read_name = None  # looked up when asked for, or by lighten()
         self.strand = self.get_strand(pysam_alignment)
         # Read now, not on demand: lighten() drops the pysam record long before
         # the splice graph tallies support, and a float per alignment is cheaper
@@ -82,10 +103,15 @@ class Pretty_alignment:
         return "({})".format(self.get_strand()) + str(self._pretty_alignment_segments)
 
     def lighten(self):
+        self.get_read_name()
         self._pysam_alignment = None
         return self
 
     def get_read_name(self):
+        if self.read_name is None and self._pysam_alignment is not None:
+            self.read_name = Util_funcs.get_read_name_include_sc_encoding(
+                self._pysam_alignment
+            )
         return self.read_name
 
     def get_normalization_weight(self):
@@ -191,7 +217,7 @@ class Pretty_alignment:
         # polyA/TSS the raw-flag branches otherwise looked for at the wrong end.
         # (The end/base reasoning in the comments below is unchanged; only the
         # predicate that selects it moves from the flag to the transcribed strand.)
-        tx_forward = Util_funcs.transcribed_strand(pysam_alignment) == "+"
+        tx_forward = self.strand == "+"  # transcribed_strand, from __init__
 
         cigar_tuples = pysam_alignment.cigartuples
 
@@ -204,7 +230,10 @@ class Pretty_alignment:
         self.orig_right_soft_clipping = right_soft_clipping
 
         read_sequence = pysam_alignment.query_sequence
-        read_name = Util_funcs.get_read_name_include_sc_encoding(pysam_alignment)
+        # for the trace messages below only
+        read_name = (
+            self.get_read_name() if logger.isEnabledFor(LRAA_Globals.TRACE) else None
+        )
         if read_sequence is None:
             logger.log(LRAA_Globals.TRACE, 
                 "Read %s missing query sequence; skipping soft-clip sequence inspection",
@@ -414,16 +443,6 @@ class Pretty_alignment:
         # set obj vars (lengths only; do not store sequences to minimize memory)
         self.left_soft_clipping = left_soft_clipping
         self.right_soft_clipping = right_soft_clipping
-
-    def has_external_tail_evidence(self):
-        """Does this read's own 3' clip look like a polyA tail?
-
-        Read through getattr: alignment pickles are keyed on extraction
-        parameters and a cache predating this slot can still be loaded. Such a
-        cache was built without tail scoring, and the honest answer for it is
-        'no evidence recorded' rather than an AttributeError.
-        """
-        return getattr(self, "has_external_tail", False)
 
     def get_five_prime_G_run(self):
         """G run in the 5' clip touching the alignment; None when not recorded
@@ -662,11 +681,6 @@ class Pretty_alignment:
             )
             assert read_adj_rend <= len(read_sequence)
 
-            # get mapping of genome pos -> read pos
-            aligned_pairs = dict(
-                [(y + 1, x + 1) for x, y in read.get_aligned_pairs(matches_only=True)]
-            )
-
             ## examine left-side intron realignment
 
             # exons   <------------>           <--------------->
@@ -705,10 +719,11 @@ class Pretty_alignment:
                     intron_lend, intron_rend = left_overlapping_intron.get_coords()
 
                     intron_adjacent_pos = intron_rend + 1
-                    if intron_adjacent_pos not in aligned_pairs:
+                    read_pos = read_position_at(read, intron_adjacent_pos)
+                    if read_pos is None:
                         continue
 
-                    read_rend = aligned_pairs[intron_adjacent_pos] - 1
+                    read_rend = read_pos - 1
                     if read_rend - read_adj_lend + 1 <= max_softclip_realign_test:
 
                         left_read_seq = read_sequence[read_adj_lend - 1 : read_rend]
@@ -782,9 +797,10 @@ class Pretty_alignment:
                 for right_overlapping_intron in overlapping_introns:
                     intron_lend, intron_rend = right_overlapping_intron.get_coords()
                     intron_adjacent_pos = intron_lend - 1
-                    if intron_adjacent_pos not in aligned_pairs:
+                    read_pos = read_position_at(read, intron_adjacent_pos)
+                    if read_pos is None:
                         continue
-                    read_lend = aligned_pairs[intron_adjacent_pos]
+                    read_lend = read_pos
                     if len(read_sequence) - read_lend + 1 <= max_softclip_realign_test:
                         right_read_seq = read_sequence[read_lend:read_adj_rend]
                         if local_debug:
@@ -1118,11 +1134,13 @@ class Pretty_alignment:
                 alignment_segments.append(list(aligned_pair))
 
 
-        logger.log(LRAA_Globals.TRACE, 
-            "read {} pretty alignment segments: {}".format(
-                read_name, alignment_segments
+        if logger.isEnabledFor(LRAA_Globals.TRACE):
+            logger.log(
+                LRAA_Globals.TRACE,
+                "read {} pretty alignment segments: {}".format(
+                    read_name, alignment_segments
+                ),
             )
-        )
 
         return alignment_segments
 
@@ -1202,8 +1220,10 @@ class Pretty_alignment:
             prev_read_start = read_start
             prev_ref_start = ref_start
 
-        logger.log(LRAA_Globals.TRACE, 
-            "genome segments from read: {}: {}".format(read_name, genome_segments)
-        )
+        if logger.isEnabledFor(LRAA_Globals.TRACE):
+            logger.log(
+                LRAA_Globals.TRACE,
+                "genome segments from read: {}: {}".format(read_name, genome_segments),
+            )
 
         return genome_segments

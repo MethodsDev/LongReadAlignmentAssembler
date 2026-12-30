@@ -8,12 +8,15 @@ import os
 import sys
 from collections import Counter
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import LRAA_Globals  # noqa: E402
 import SiteClusters  # noqa: E402
-from GenomeFeature import TSS  # noqa: E402
+from GenomeFeature import PolyAsite, TSS  # noqa: E402
 from Splice_graph import aggregate_sites_within_window  # noqa: E402
+from Transcript import Transcript  # noqa: E402
 
 STARTS = Counter({100: 434, 103: 92, 108: 145, 110: 160, 113: 67, 145: 117, 149: 87, 152: 469, 155: 36})
 
@@ -272,3 +275,76 @@ def test_downstream_A_count_both_strands():
     assert Util_funcs.downstream_A_count(seq, 6, "+") == 7
     # '-': the 10 bases before position 25 (G) are CCCTTTTTTG... reading 15-24
     assert Util_funcs.downstream_A_count(seq, 25, "-") == 6
+
+
+def _count_one_site_at_a_time(splice_graph, sites, kind):
+    """The definition count_exact must reproduce, without its shared pass over the bam:
+    each site alone sees only its own reads."""
+    out = []
+    for site in sites:
+        alone = TSS(*site.args) if kind == "TSS" else PolyAsite(*site.args)
+        alone.cluster_span = site.cluster_span
+        SiteClusters.count_exact(splice_graph, [alone], kind)
+        out.append(alone.cluster_exact)
+    return out
+
+
+@pytest.mark.parametrize("splice_type", [None, "ME", "SE"])
+@pytest.mark.parametrize("kind", ["TSS", "PolyA"])
+@pytest.mark.parametrize("masked", [False, True])
+def test_counting_sites_together_equals_counting_them_one_by_one(
+    tmp_path, monkeypatch, splice_type, kind, masked
+):
+    """Near, overlapping and far-apart site spans, spliced and unspliced reads, clips,
+    reads outside the clusters, and an SE mask with a weak junction."""
+    import random
+
+    rng = random.Random(5)
+    bam = str(tmp_path / "many.bam")
+    reads = []
+    for _ in range(1500):
+        start = rng.choice([500, 512, 530, 700, 9000]) + rng.randint(-12, 12)
+        left = rng.randint(30, 60)
+        clip = rng.choice([0, 0, 0, 4])
+        right = rng.randint(30, 60)
+        if rng.random() < 0.3:
+            cigar, n = "%dM100N%dM" % (left, right), left + right
+        elif rng.random() < 0.2:
+            cigar, n = "%dM3D%dM" % (left, right), left + right  # a small gap, joined
+        else:
+            cigar, n = "%dM" % (left + right), left + right
+        if clip:
+            cigar = "%dS%s%dS" % (clip, cigar, clip)
+        cb = rng.choice(["cellA", "cellB", "cellC", "cellZ", None])
+        reads.append((start, cigar, rng.random() < 0.1, cb, "C" * (n + 2 * clip)))
+    _write_bam(bam, reads, length=20000)
+    monkeypatch.setattr(SiteClusters, "_full_bam", {"path": bam})
+    monkeypatch.setitem(LRAA_Globals.config, "min_mapping_quality", 0)
+    monkeypatch.setitem(LRAA_Globals.config, "rdna_mask_intervals", None)
+    monkeypatch.setitem(LRAA_Globals.config, "counted_genes_mask_intervals", None)
+    monkeypatch.setattr(
+        SiteClusters, "get_barcode_clusters", lambda: {"cellA": "1", "cellB": "2", "cellC": "1"}
+    )
+    graph = _FakeGraph(splice_type)
+    if masked:
+        t = Transcript("chrT", [[480, 540], [641, 720]], "+")
+        t.get_intron_read_support = lambda: {(541, 640): 1}
+        graph._SE_read_encapsulation_mask = [t]
+
+    def make(lend, rend):
+        args = ("chrT", (lend + rend) // 2, (lend + rend) // 2, "+", 9)
+        site = TSS(*args) if kind == "TSS" else PolyAsite(*args)
+        site.args = args
+        site.cluster_span = (lend, rend)
+        return site
+
+    if kind == "TSS":
+        spans = [(495, 505), (505, 520), (521, 540), (690, 710), (8990, 9010)]
+    else:
+        spans = [(560, 580), (575, 610), (611, 640), (700, 760), (9060, 9100)]
+    sites = [make(*s) for s in spans]
+    assert SiteClusters.count_exact(graph, sites, kind)
+    together = [s.cluster_exact for s in sites]
+    assert together == _count_one_site_at_a_time(graph, sites, kind)
+    if not masked:
+        assert sum(n for c in together for n, _ in c.values()) > 50

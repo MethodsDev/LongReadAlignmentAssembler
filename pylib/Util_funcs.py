@@ -17,7 +17,7 @@ from collections import defaultdict
 logger = logging.getLogger(__name__)
 
 
-def aligned_base_count(read):
+def aligned_base_count(read, stats=None):
     """Read bases sitting in aligned columns: M + = + X.
 
     A CIGAR conventionally uses either M or the =/X pair, but mixing them in one
@@ -35,7 +35,8 @@ def aligned_base_count(read):
     skipped bases occupy no read base. Callers needing alignment columns rather
     than read bases add I and D themselves.
     """
-    stats = read.get_cigar_stats()[0]
+    if stats is None:
+        stats = read.get_cigar_stats()[0]
     return int(stats[0] + stats[7] + stats[8])
 
 
@@ -81,7 +82,7 @@ def substitution_count(read):
     return None
 
 
-def alignment_edit_count(read):
+def alignment_edit_count(read, stats=None):
     """Edit distance -- substitutions plus inserted and deleted bases -- or None.
 
     The complement of substitution_count(): same tag disambiguation, opposite
@@ -95,7 +96,8 @@ def alignment_edit_count(read):
     agreement does not save it: both candidates carry nM, but each has its own I
     and D, and neither is reflected.
     """
-    stats = read.get_cigar_stats()[0]
+    if stats is None:
+        stats = read.get_cigar_stats()[0]
     if read.has_tag("NM"):
         return max(0, int(read.get_tag("NM")))
     if read.has_tag("nM"):
@@ -192,11 +194,11 @@ def alignment_per_id(read):
     # record's alignment length. Not guarded against, because one record cannot
     # resolve it; quant_discard_reason() already rejects improper pairs, and this
     # codebase's inputs are long single-end reads.
-    stats = read.get_cigar_stats()[0]
-    edit_count = alignment_edit_count(read)
+    stats = read.get_cigar_stats()[0]  # once: every read passes here
+    edit_count = alignment_edit_count(read, stats)
     if edit_count is None:
         return None
-    alignment_length = aligned_base_count(read) + int(stats[1]) + int(stats[2])
+    alignment_length = aligned_base_count(read, stats) + int(stats[1]) + int(stats[2])
     if alignment_length == 0:
         return None
     return 100 - (edit_count / alignment_length) * 100
@@ -635,10 +637,6 @@ def has_polyA_terminal_exon_segment(
     if not cigar_tuples or len(cigar_tuples) < 3:
         return False
 
-    read_sequence = read.query_sequence
-    if not read_sequence:
-        return False
-
     M, I, D, N, S, H = 0, 1, 2, 3, 4, 5
     ALIGNED = (M, 7, 8)  # M, =, X
     QUERY_CONSUMING = (M, I, S, 7, 8)
@@ -653,15 +651,6 @@ def has_polyA_terminal_exon_segment(
         idx, step, base = len(cigar_tuples) - 1, -1, "A"
 
     n_ops = len(cigar_tuples)
-
-    # query offset of each cigar op, so a segment's read bases can be recovered
-    # once its op span is known
-    q_offsets = []
-    q = 0
-    for code, length in cigar_tuples:
-        q_offsets.append(q)
-        if code in QUERY_CONSUMING:
-            q += length
 
     # skip clipping outside the terminal aligned block
     while 0 <= idx < n_ops and cigar_tuples[idx][0] in (S, H):
@@ -697,6 +686,20 @@ def has_polyA_terminal_exon_segment(
         return False
     if seg_len < min_length or seg_len > max_segment_length:
         return False
+
+    # Only now the sequence: decoding it costs more than all of the above, and few
+    # alignments get here.
+    read_sequence = read.query_sequence
+    if not read_sequence:
+        return False
+
+    # query offset of each cigar op, so the segment's read bases can be recovered
+    q_offsets = []
+    q = 0
+    for code, length in cigar_tuples:
+        q_offsets.append(q)
+        if code in QUERY_CONSUMING:
+            q += length
 
     seg_seq = "".join(
         read_sequence[q_offsets[j] : q_offsets[j] + cigar_tuples[j][1]]

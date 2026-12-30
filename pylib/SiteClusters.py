@@ -135,6 +135,40 @@ def _site_span(site):
     return span
 
 
+class _EndRead:
+    """What count_exact keeps of a read ending at a site: a deep site holds many."""
+
+    __slots__ = ("lend", "rend", "weight", "barcode")
+
+    def __init__(self, lend, rend, weight, barcode):
+        self.lend = lend
+        self.rend = rend
+        self.weight = weight
+        self.barcode = barcode
+
+    def get_alignment_span(self):
+        return (self.lend, self.rend)
+
+    def get_normalization_weight(self):
+        return self.weight
+
+    def __repr__(self):
+        return "{}-{}".format(self.lend, self.rend)
+
+
+def _fetch_windows(spans, pad, max_gap=5000):
+    """The padded site spans merged into disjoint (lend, rend) windows, joining spans up
+    to max_gap apart: nearby sites mostly share their overlapping reads, and passing over
+    a read costs far less than fetching it twice."""
+    windows = []
+    for lend, rend in sorted((l - pad, r + pad) for l, r in spans):
+        if windows and lend <= windows[-1][1] + max_gap:
+            windows[-1][1] = max(windows[-1][1], rend)
+        else:
+            windows.append([lend, rend])
+    return [tuple(w) for w in windows]
+
+
 def count_exact(splice_graph, sites, kind):
     """Exact reads and distinct cells per cluster at each of `sites` (one component's
     sites of one kind, "TSS" or "PolyA"), from the full library bam (get_full_bam).
@@ -150,6 +184,10 @@ def count_exact(splice_graph, sites, kind):
     extract_introns: Util_funcs.quant_discard_reason (strand, mapping quality,
     identity, ...), the graph pass's splice type (ME: spliced reads; SE: unspliced,
     after the SE encapsulation mask) and the end's soft-clip limit.
+
+    Every read is counted, however deep the locus. A sample was tried and lost sites: at
+    MALAT1 1.9 million reads pass over a site whose test rests on 841 reads of one
+    cluster, so a rate set by the depth leaves the test too few.
 
     Sets site.cluster_exact = {cluster: (reads, cells)}. Returns False (and sets
     nothing) when there is no full bam or no cluster table."""
@@ -180,14 +218,47 @@ def count_exact(splice_graph, sites, kind):
     # gaps at the ends, so the cheap prefilter is padded and the exact test follows
     PAD = 10
 
-    manager = None
+    # A component can hold over a hundred sites within a few kb under a million reads
+    # (MALAT1), so the bam is read once per stretch of nearby sites, not once per site,
+    # and a read is judged once however many sites its end is near.
+    spans = [_site_span(site) for site in sites]
+    end_to_sites = defaultdict(list)
+    for i, (lend, rend) in enumerate(spans):
+        for pos in range(lend - PAD, rend + PAD + 1):
+            end_to_sites[pos].append(i)
+    kept = [[] for _ in sites]
+    use_mask = splice_type == "SE" and SE_mask is not None
+
     with pysam.AlignmentFile(bam_path, "rb") as bam:
-        for site in sites:
-            lend, rend = _site_span(site)
-            kept = []
-            for read in bam.fetch(contig_acc, max(0, lend - 1 - PAD), rend + PAD):
+        for win_lend, win_rend in _fetch_windows(spans, PAD):
+            for read in bam.fetch(contig_acc, max(0, win_lend - 1), win_rend):
                 end = read.reference_start + 1 if use_lend else read.reference_end
-                if end is None or end < lend - PAD or end > rend + PAD:
+                # a read reaching into two windows is taken in the one holding its end
+                if end is None or end < win_lend or end > win_rend:
+                    continue
+                near = end_to_sites.get(end)
+                if near is None or read.is_unmapped:
+                    continue
+                # cheapest tests first; each is independent of the others
+                cigar = read.cigartuples
+                if splice_type == "ME" and not any(op == 3 for op, _ in cigar):
+                    continue  # no N in the CIGAR: one segment
+                barcode = barcode_of_read_name(
+                    Util_funcs.get_read_name_include_sc_encoding(read)
+                )
+                if barcode not in clusters:
+                    barcode = None
+                    if not use_mask:
+                        continue  # only the SE mask looks at reads outside the clusters
+                segments = Pretty_alignment.read_to_pretty_alignment_segments(read)
+                if splice_type == "ME" and len(segments) < 2:
+                    continue
+                if splice_type == "SE" and len(segments) > 1:
+                    continue
+                a_lend, a_rend = segments[0][0], segments[-1][1]
+                pos = a_lend if use_lend else a_rend
+                at = [i for i in near if spans[i][0] <= pos <= spans[i][1]]
+                if not at:
                     continue
                 if Util_funcs.quant_discard_reason(
                     read,
@@ -197,34 +268,39 @@ def count_exact(splice_graph, sites, kind):
                     min_per_id=min_per_id,
                 ) is not None:
                     continue
-                pa = Pretty_alignment.get_pretty_alignment(read)
-                if splice_type == "ME" and not pa.has_introns():
-                    continue
-                if splice_type == "SE" and pa.has_introns():
-                    continue
-                a_lend, a_rend = pa.get_alignment_span()
-                pos = a_lend if use_lend else a_rend
-                clip = pa.left_soft_clipping if use_lend else pa.right_soft_clipping
-                if pos < lend or pos > rend or clip > max_clip:
-                    continue
-                pa.lighten()  # drops the pysam record; a deep site holds many
-                kept.append(pa)
-            if splice_type == "SE" and SE_mask is not None and kept:
-                if manager is None:
-                    from Pretty_alignment_manager import Pretty_alignment_manager
+                # Stripping a tail or cap Gs only ever shortens a clip, so the read's
+                # sequence is needed only when the clip as aligned is over the limit.
+                op, clip = cigar[0] if use_lend else cigar[-1]
+                if op == 4 and clip > max_clip:
+                    pa = Pretty_alignment(read, segments)
+                    clip = pa.left_soft_clipping if use_lend else pa.right_soft_clipping
+                    if clip > max_clip:
+                        continue
+                weight = float(read.get_tag("XW")) if read.has_tag("XW") else 1.0
+                end_read = _EndRead(a_lend, a_rend, weight, barcode)
+                for i in at:
+                    kept[i].append(end_read)
 
-                    manager = Pretty_alignment_manager(splice_graph)
-                kept = manager.apply_SE_read_encapsulation_mask(kept, SE_mask)
-            reads = defaultdict(int)
-            cells = defaultdict(set)
-            for pa in kept:
-                barcode = barcode_of_read_name(pa.get_read_name())
-                cluster = clusters.get(barcode) if barcode is not None else None
-                if cluster is None:
-                    continue
-                reads[cluster] += 1
-                cells[cluster].add(barcode)
-            site.cluster_exact = {c: (reads[c], len(cells[c])) for c in reads}
+    manager = None
+    for i, site in enumerate(sites):
+        site_reads = kept[i]
+        kept[i] = None
+        if use_mask and site_reads:
+            if manager is None:
+                from Pretty_alignment_manager import Pretty_alignment_manager
+
+                manager = Pretty_alignment_manager(splice_graph)
+            # per site: the mask's weak-junction guard counts the reads it is given
+            site_reads = manager.apply_SE_read_encapsulation_mask(site_reads, SE_mask)
+        reads = defaultdict(int)
+        cells = defaultdict(set)
+        for end_read in site_reads:
+            if end_read.barcode is None:
+                continue
+            cluster = clusters[end_read.barcode]
+            reads[cluster] += 1
+            cells[cluster].add(end_read.barcode)
+        site.cluster_exact = {c: (reads[c], len(cells[c])) for c in reads}
     return True
 
 

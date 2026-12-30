@@ -41,6 +41,9 @@ mouse). The cluster-guided single-cell outputs are gone.
   junctions are unannotated and have no splice motif, or are in under 0.01% of the reads beside
   them, are left out of the bam used for assembly (config normalize_junction_min_frac_of_depth,
   default 0.0001; null turns it off). They are still quantified.
+- Faster quantification at deep loci: reads with the same alignment structure share one mapping to
+  the splice graph, and the reads at neighbouring candidate sites are counted in one pass over the
+  bam. Outputs are unchanged.
 - --debug logs decision-level messages; config debug_log_level "TRACE" adds the per-read ones.
 
 - PolyA sites (changes discovery outputs): a read-derived PolyA site in A-rich genomic sequence,

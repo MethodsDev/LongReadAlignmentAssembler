@@ -591,6 +591,9 @@ class Pretty_alignment_manager:
                 n_exons_masking,
             )
 
+        # the verdict depends on the span alone, and deep loci repeat spans
+        span_filtered = dict()
+
         for pretty_alignment in pretty_alignments:
             # only evaluate single-exon (SE) alignments; keep others unchanged
             if hasattr(pretty_alignment, "get_pretty_alignment_segments"):
@@ -599,6 +602,12 @@ class Pretty_alignment_manager:
 
             align_lend, align_rend = pretty_alignment.get_alignment_span()
             align_len = align_rend - align_lend + 1
+
+            should_filter = span_filtered.get((align_lend, align_rend))
+            if should_filter is not None:
+                if not should_filter:
+                    non_overlapping_pretty_alignments.append(pretty_alignment)
+                continue
 
             should_filter = False
             # intervaltree expects either a point lookup tree[point] or a slice tree[start:stop]
@@ -620,6 +629,7 @@ class Pretty_alignment_manager:
                     logger.log(LRAA_Globals.TRACE, "Excluding SE alignment with {:.1f}% overlap with ME exon: {}".format(overlap_pct, pretty_alignment))
                     break
 
+            span_filtered[(align_lend, align_rend)] = should_filter
             if not should_filter:
                 non_overlapping_pretty_alignments.append(pretty_alignment)
 
