@@ -319,8 +319,8 @@ def filter_by_end_evidence(transcripts, evidence):
           spliced model's span it has a polyA signal.
 
     A 3' end that is internally primed by LRAA's standard definition, and was kept for
-    its polyA signal and dominance, needs the TSS (SE_model_primed_end_requires_TSS): in
-    this graph it only had to dominate its own patch of coverage.
+    its polyA signal and dominance, is judged like any other. SE_model_primed_end_requires_TSS
+    (default off) makes it need the TSS as well.
 
     A spliced model with far fewer reads than the single-exon one (by the ratio
     SE_graph_min_depth_ratio_over_spliced) is not evidence against it. Reads here are

@@ -185,12 +185,13 @@ def test_both_ends_are_enough():
     assert _kept(_model([(1000, 2000)], TSS=True, polyA=True), _evidence(FLAT))
 
 
-def test_a_primed_end_needs_a_called_start(config):
+def test_a_primed_end_needs_a_called_start_only_when_asked(config):
     kw = dict(polyA=True, signal="AATAAA", spared="PAS_dominant")
+    assert _kept(_model([(1000, 2000)], **kw), _evidence(STEP))
+    assert not _kept(_model([(1000, 2000)], **kw), _evidence(FLAT))
+    config(SE_model_primed_end_requires_TSS=True)
     assert not _kept(_model([(1000, 2000)], **kw), _evidence(STEP))
     assert _kept(_model([(1000, 2000)], TSS=True, **kw), _evidence(STEP))
-    config(SE_model_primed_end_requires_TSS=False)
-    assert _kept(_model([(1000, 2000)], **kw), _evidence(STEP))
 
 
 def test_spliced_models_and_annotated_overlaps_pass_the_early_filter():

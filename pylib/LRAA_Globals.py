@@ -1018,8 +1018,10 @@ config = {
     "SE_model_require_end_evidence": True,
     "SE_model_min_share_ending": 0.5,
     "SE_model_min_cap_frac_TSS_only": 0.4,
-    # A 3' end that looks internally primed, kept for its polyA signal, needs a TSS too.
-    "SE_model_primed_end_requires_TSS": True,
+    # Also require a TSS where the 3' end looks internally primed and was kept for its
+    # polyA signal and dominance. Off: many annotated 3' ends look like that, and the
+    # reads of a single-exon isoform often don't reach its start.
+    "SE_model_primed_end_requires_TSS": False,
     # A called TSS is enough for require_terminal_evidence_for_monoexonic, and exempts a
     # single-exon model from deletion for an internally primed 3' end.
     "SE_model_TSS_is_end_evidence": True,
