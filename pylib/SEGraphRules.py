@@ -425,6 +425,17 @@ def spared_shape_filters(transcript):
     )
 
 
+def annotated_starts(transcript, reference_ends):
+    """5' ends of the single-exon reference transcripts, given as (5' end, 3' end), whose 3' end
+    is within max_dist_between_alt_polyA_sites of this single-exon model's."""
+    if not transcript.is_monoexonic():
+        return ()
+    lend, rend = transcript.get_coords()
+    site = rend if transcript.get_strand() == "+" else lend
+    window = _cfg("max_dist_between_alt_polyA_sites")
+    return tuple(sorted(start for start, end in reference_ends if abs(end - site) <= window))
+
+
 def longest_read_start(transcript, spans):
     """SE_model_open_start_from_longest_read: where a single-exon model with a polyA site and
     no called TSS starts, or None when the rule does not apply.
@@ -433,7 +444,11 @@ def longest_read_start(transcript, spans):
     of the model: reads that stop elsewhere have no say, and overlapping fragments cannot
     be strung together. Stray long reads are passed over: at least SE_model_trim_min_depth_
     frac of the reads ending at the site must reach the start. The most common read start
-    is no guide here, 5' truncated reads pile up next to the site they were primed from."""
+    is no guide here, 5' truncated reads pile up next to the site they were primed from.
+
+    In a reference-guided run the 5' ends of single-exon reference transcripts ending at the
+    same site compete (annotated_starts, kept in Transcript.annotated_5prime_ends): the outermost one that some read ending at the
+    site reaches, to within max_dist_between_alt_TSS_sites, is the start if it lies beyond."""
     if not (
         _cfg("SE_model_open_start_from_longest_read")
         and active()
@@ -455,6 +470,9 @@ def longest_read_start(transcript, spans):
         return None
     min_reads = max(1, math.ceil((_cfg("SE_model_trim_min_depth_frac") or 0) * len(starts)))
     start = starts[min_reads - 1]
+    reach = starts[0] - _cfg("max_dist_between_alt_TSS_sites")
+    annotated = [p if plus else -p for p in transcript.annotated_5prime_ends]
+    start = min([start] + [p for p in annotated if p >= reach])
     return min(max(start, lend), rend) if plus else max(min(-start, rend), lend)
 
 

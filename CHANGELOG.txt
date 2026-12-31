@@ -36,6 +36,7 @@ mouse). The cluster-guided single-cell outputs are gone.
     isoform with one called end is cut where its reads run out (SE_model_trim_min_depth_frac). One with a
     PolyA site and no TSS starts at the 5' end of the longest read ending at the site, not at the most common
     read start (SE_model_open_start_from_longest_read), and is exempt from min_monoexonic_adjusted_TPM_ratio.
+    In a reference-guided run it starts at the annotated 5' end when a read ending at the site reaches it.
   - A novel single-exon isoform needs a TSS, a PolyA site, or a polyA signal in the genome just upstream of
     its 3' end. With only one of the two ends called, that end must also hold up against the reads and the
     spliced isoforms around it (SE_model_require_end_evidence). A polyA tail in a supporting read no longer

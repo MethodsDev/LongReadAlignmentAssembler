@@ -238,6 +238,27 @@ def test_the_open_end_is_cut_where_the_reads_run_out():
     assert tuple(to_end.get_coords()) == (3500, 4000)
 
 
+def test_an_annotated_start_wins_when_one_read_runs_from_it_to_the_site():
+    span, ends = [(1000, 4000)], [(3900, 4000)] * 98 + [(2000, 4010)] * 8 + [(1530, 4000)]
+    t = _model(span, polyA=True)
+    for annotated, start in (((), 2000), ((1500,), 1500), ((1400,), 2000), ((1400, 1600), 1600), ((2500,), 2000)):
+        t.annotated_5prime_ends = annotated
+        assert R.longest_read_start(t, ends) == start
+        # a long read that stops short of the site does not carry the annotated start to it
+        assert R.longest_read_start(t, ends[:-1] + [(1000, 3000)]) == 2000
+    t.annotated_5prime_ends = (1500,)
+    R.trim_open_end(t, ends)
+    assert tuple(t.get_coords()) == (1500, 4000)
+    minus = _model(span, polyA=True)
+    minus._orient = "-"
+    minus.annotated_5prime_ends = (3500,)
+    assert R.longest_read_start(minus, [(5000 - b, 5000 - a) for a, b in ends]) == 3500
+    # only reference transcripts ending at the model's site
+    assert R.annotated_starts(t, {(1200, 4050), (1100, 4051), (900, 3950)}) == (900, 1200)
+    assert R.annotated_starts(minus, {(4800, 990), (4900, 900)}) == (4800,)
+    assert R.annotated_starts(_model([(1000, 2000), (3000, 4000)]), {(1000, 4000)}) == ()
+
+
 def test_a_start_not_called_is_that_of_the_longest_read_to_the_site(config, monkeypatch):
     span = [(1000, 4000)]
     # 98 fragments at the site, two reads reaching 2000, and one far longer stray

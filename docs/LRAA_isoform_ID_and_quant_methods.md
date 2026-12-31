@@ -345,7 +345,9 @@ as well (`SE_graph_primed_polyA_vs_spliced_sites`).
 With primed sites gone, a monoexonic isoform may have only one called end. One with a PolyA site and no TSS
 starts at the 5' end of the longest read ending at that site (`SE_model_open_start_from_longest_read`), so a
 single read always runs its whole length; stray long reads are passed over, as at least
-`SE_model_trim_min_depth_frac` (default 5%) of the reads ending at the site must reach the start. The most
+`SE_model_trim_min_depth_frac` (default 5%) of the reads ending at the site must reach the start. In a
+reference-guided run the annotated 5' end of a single-exon transcript ending at the same site is used when
+it lies further out and some read ending at the site reaches it. The most
 common read start is not used: 5' truncated reads pile up next to the site they were primed from. Since the
 reads all end at one site they are not tiling a long span, and such an isoform is exempt from
 `min_monoexonic_adjusted_TPM_ratio`. One with only a TSS is cut where the depth of its reads, walking from the

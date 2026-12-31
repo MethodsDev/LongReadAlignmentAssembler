@@ -513,6 +513,8 @@ class LRAA:
         # ref-guided: annotated 5' end of each input reference transcript, by its
         # "reftranscript:<id>" read name (terminal_end_rule_own_vote_tiered_reference_end)
         self._reftranscript_5p_end = dict()
+        # (5' end, 3' end) of the single-exon reference transcripts of this strand
+        self._monoexonic_reftranscript_ends = set()
         # Rescue candidates, kept split by WHY each read is a candidate rather than as
         # one flat set. The three reasons are gated at different places and answer
         # different questions -- low_perID reads never reached graph mapping at all,
@@ -1632,6 +1634,10 @@ class LRAA:
             # right boundary: '+' => PolyA, '-' => TSS
             adjust_left = (strand == "+" and not has_TSS) or (strand == "-" and not has_PolyA)
             adjust_right = (strand == "+" and not has_PolyA) or (strand == "-" and not has_TSS)
+            if LRAA_Globals.config.get("terminal_end_rule_own_vote_tiered_reference_end", False):
+                transcript.annotated_5prime_ends = SEGraphRules.annotated_starts(
+                    transcript, self._monoexonic_reftranscript_ends
+                )
             longest_start = SEGraphRules.longest_read_start(transcript, own_spans or spans)
             if longest_start is not None:
                 if tss_is_left:
@@ -3594,6 +3600,11 @@ class LRAA:
                         if input_transcript.get_strand() == "+"
                         else ref_exons[-1][1]
                     )
+                    if len(ref_exons) == 1:
+                        lend, rend = ref_exons[0]
+                        self._monoexonic_reftranscript_ends.add(
+                            (lend, rend) if input_transcript.get_strand() == "+" else (rend, lend)
+                        )
 
                 # Record the synthetic read IDs so path scoring can ignore them. Only
                 # in discovery, where a reference template stands in for reads that may

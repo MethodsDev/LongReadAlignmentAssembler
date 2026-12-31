@@ -146,6 +146,10 @@ class Transcript(GenomeFeature):
         # row, "reference_annotation" otherwise. None for a model this run built.
         self._guide_class = None
 
+        # 5' ends of the single-exon reference transcripts ending at this single-exon model's
+        # 3' end, set when its ends are placed (SEGraphRules.annotated_starts).
+        self.annotated_5prime_ends = ()
+
         # {(intron_lend, intron_rend): spliced reads supporting it} from the graph the
         # model was reconstructed in; None per intron when that graph did not hold it.
         # Set on ME models before they become the SE read encapsulation mask, so the SE
