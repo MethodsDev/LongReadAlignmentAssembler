@@ -33,13 +33,21 @@ mouse). The cluster-guided single-cell outputs are gone.
     (SE_graph_primed_polyA_vs_spliced_sites). A site where under SE_graph_min_polyA_read_share (0.1) of the
     reads reaching it end is dropped.
   - Isoforms are built only from reads assigned a TSS or a PolyA site (SE_graph_require_end_on_path), and an
-    isoform with one called end is cut where its reads run out (SE_model_trim_min_depth_frac).
+    isoform with one called end is cut where its reads run out (SE_model_trim_min_depth_frac). One with a
+    PolyA site and no TSS starts at the 5' end of the longest read ending at the site, not at the most common
+    read start (SE_model_open_start_from_longest_read), and is exempt from min_monoexonic_adjusted_TPM_ratio.
   - A novel single-exon isoform needs a TSS, a PolyA site, or a polyA signal in the genome just upstream of
     its 3' end. With only one of the two ends called, that end must also hold up against the reads and the
     spliced isoforms around it (SE_model_require_end_evidence). A polyA tail in a supporting read no longer
     counts (config max_dist_tail_evidence_to_terminus is gone).
   - A single-exon isoform with a called TSS is kept when its 3' end looks internally primed
-    (SE_model_TSS_is_end_evidence); one without a TSS is not.
+    (SE_model_TSS_is_end_evidence), and so is one ending at an annotated 3' end in a reference-guided run
+    (spare_monoexonic_internal_priming_with_known_3prime, now default true); others are not.
+  - Fixed: moving the left end of a single-exon isoform had no effect, so an uncalled end was placed
+    differently on the two strands.
+- A novel spliced isoform without min_FSM_reads_novel_isoform full-splice-match reads is kept when most of
+  the gene's reads have no other isoform: at least min_frac_gene_reads_spare_novel_isoform (0.5) of them,
+  and at least min_reads_spare_novel_isoform (10), are assigned to it alone.
 - Internal priming: a 3' end also counts as internally primed with 7 or more A's, or six in a row,
   in the 10 bases downstream (config internal_priming_polyASite_rule, default true).
 - Cell-type aware discovery in single-cell mode, on when a cell cluster table is given

@@ -56,7 +56,7 @@ def _isolate():
         LRAA_Globals.reset_read_weight_registry()
 
 
-def _fixture(n_minor_FSM, minor_is_novel=True):
+def _fixture(n_minor_FSM, minor_is_novel=True, n_dominant=50, n_partial=5):
     Exon.reset_counter()
     sg = Splice_graph()
     exons = [Exon(CONTIG, lend, rend, "+", 1) for lend, rend in EXONS]
@@ -96,9 +96,9 @@ def _fixture(n_minor_FSM, minor_is_novel=True):
 
     dominant = transcript([0, 1, 2], "t_dominant", True)
     minor = transcript([0, 1, 3], "t_minor", minor_is_novel)
-    dominant.add_multipaths_evidence_assigned([mp([0, 1, 2], 50, "d")])
+    dominant.add_multipaths_evidence_assigned([mp([0, 1, 2], n_dominant, "d")])
     minor.add_multipaths_evidence_assigned(
-        [mp([0, 1, 3], n_minor_FSM, "fsm"), mp([1, 3], 5, "part")]
+        [mp([0, 1, 3], n_minor_FSM, "fsm"), mp([1, 3], n_partial, "part")]
     )
     return [dominant, minor]
 
@@ -150,3 +150,25 @@ def test_zero_disables_the_floor():
     LRAA_Globals.config["min_FSM_reads_novel_isoform"] = 0
     kept, _ = _verdicts(_fixture(n_minor_FSM=1))
     assert kept == {"t_dominant", "t_minor"}
+
+
+def test_isoform_holding_most_of_the_genes_reads_is_spared():
+    # 40 of 60 reads fit only the minor isoform, none of them its whole intron chain
+    kept, _ = _verdicts(_fixture(n_minor_FSM=0, n_dominant=20, n_partial=40))
+    assert "t_minor" in kept
+
+
+def test_under_half_of_the_genes_reads_is_not_enough():
+    kept, _ = _verdicts(_fixture(n_minor_FSM=0, n_dominant=50, n_partial=40))
+    assert kept == {"t_dominant"}
+
+
+def test_too_few_reads_are_not_spared():
+    kept, _ = _verdicts(_fixture(n_minor_FSM=0, n_dominant=4, n_partial=8))
+    assert kept == {"t_dominant"}
+
+
+def test_zero_disables_the_exception(monkeypatch):
+    monkeypatch.setitem(LRAA_Globals.config, "min_frac_gene_reads_spare_novel_isoform", 0)
+    kept, _ = _verdicts(_fixture(n_minor_FSM=0, n_dominant=20, n_partial=40))
+    assert kept == {"t_dominant"}

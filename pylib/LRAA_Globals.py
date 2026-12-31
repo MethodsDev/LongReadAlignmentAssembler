@@ -953,9 +953,8 @@ config = {
     "internal_priming_polyASite_rule": True,
     # When True, a monoexonic transcript that looks internally primed is retained if its
     # 3' end agrees with a reference annotation 3' end -- proximity to a known_transcripts
-    # terminus, not to any measured cleavage atlas. Off by default: a monoexonic model has
-    # no intron chain corroborating it, so agreement alone is weaker evidence there.
-    "spare_monoexonic_internal_priming_with_known_3prime": False,
+    # terminus, not to any measured cleavage atlas. Inert without a reference.
+    "spare_monoexonic_internal_priming_with_known_3prime": True,
     # Where the internal-priming veto DELETES a read-derived PolyA candidate during
     # site identification (Splice_graph._incorporate_PolyA_objects), rather than letting
     # it through to be judged later at transcript filtering.
@@ -1030,6 +1029,12 @@ config = {
     # A model with one called end is cut where its reads' depth, walking from that end,
     # falls below this fraction of its peak. None: not cut.
     "SE_model_trim_min_depth_frac": 0.05,
+    # A single-exon model with a polyA site and no called TSS starts at the 5' end of the
+    # longest read ending at the site (reached by at least the fraction above of the reads
+    # ending there), so one read runs its whole length, and not at the most common read
+    # start (terminal_end_rule). Its reads share an end, so min_monoexonic_adjusted_TPM_ratio,
+    # which looks for reads tiling a model, is skipped.
+    "SE_model_open_start_from_longest_read": True,
     # Whether the ME (spliced) graph may emit SINGLE-EXON models.
     #
     # The ME graph is fed only reads with an intron in their CIGAR
@@ -1280,6 +1285,11 @@ config = {
     # filter, after the reference and min_FSM_reads_retain_isoform exemptions.
     # Single-exon isoforms are not affected. 0 disables.
     "min_FSM_reads_novel_isoform": 2,
+    # ... unless dropping it would strand most of the gene's reads, 5' truncated reads of a
+    # long mRNA with no other isoform to go to: it is kept when at least this fraction of
+    # the gene's reads, and at least this many, are assigned to it alone. 0 disables.
+    "min_frac_gene_reads_spare_novel_isoform": 0.5,
+    "min_reads_spare_novel_isoform": 10,
     # Junction quality (isoform discovery only). A read is clean at a junction when its
     # alignment has no mismatched, inserted or deleted base within junction_clean_window
     # reference nt of either splice site (JunctionQuality.py; the idea of ESPRESSO's

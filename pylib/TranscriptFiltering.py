@@ -388,6 +388,12 @@ def filter_monoexonic_isoforms_by_adjusted_TPM_ratio(
             continue
 
         spans = _collect_supporting_read_spans(transcript, read_name_to_span)
+        # started at the longest read ending at its polyA site: its reads share that end, so
+        # they do not tile the model, however few of them reach far from it
+        if SEGraphRules.longest_read_start(transcript, spans) is not None:
+            transcripts_retained.append(transcript)
+            continue
+
         model_lend, model_rend = transcript.get_coords()
         model_length = model_rend - model_lend + 1
 
@@ -770,6 +776,17 @@ def has_insufficient_support(
     return frac_gene_unique_reads < min_frac_gene_unique_reads
 
 
+def _holds_most_gene_reads(frac_gene_unique_reads, unique_read_count):
+    """min_frac_gene_reads_spare_novel_isoform: would dropping this isoform strand most of
+    its gene's reads, those assigned to it alone?"""
+    min_frac = LRAA_Globals.config["min_frac_gene_reads_spare_novel_isoform"]
+    return bool(
+        min_frac
+        and frac_gene_unique_reads >= min_frac
+        and unique_read_count >= LRAA_Globals.config["min_reads_spare_novel_isoform"]
+    )
+
+
 def filter_isoforms_by_min_isoform_fraction(
     transcripts, min_isoform_fraction, run_EM, max_EM_iterations
 ):
@@ -1088,6 +1105,9 @@ def filter_isoforms_by_min_isoform_fraction(
                     and transcript_pattern
                     and transcript.has_novel_splice_pattern() is True
                     and num_FSM_reads < min_FSM_reads_novel_isoform
+                    and not _holds_most_gene_reads(
+                        frac_gene_unique_reads, transcript_unique_read_count
+                    )
                 ):
                     verdict = "filtered_novel_too_few_FSM_reads"
 

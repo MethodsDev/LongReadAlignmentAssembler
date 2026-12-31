@@ -1632,6 +1632,12 @@ class LRAA:
             # right boundary: '+' => PolyA, '-' => TSS
             adjust_left = (strand == "+" and not has_TSS) or (strand == "-" and not has_PolyA)
             adjust_right = (strand == "+" and not has_PolyA) or (strand == "-" and not has_TSS)
+            longest_start = SEGraphRules.longest_read_start(transcript, own_spans or spans)
+            if longest_start is not None:
+                if tss_is_left:
+                    candidate_first_lend = unextended_first_lend = longest_start
+                else:
+                    candidate_last_rend = unextended_last_rend = longest_start
 
             logger.info(
                 f"  {transcript.get_transcript_id()}: strand={strand}, TSS={has_TSS}, PolyA={has_PolyA}, "
@@ -1729,8 +1735,12 @@ class LRAA:
 
             if new_first_lend != first_lend or new_last_rend != last_rend:
                 # Apply updates
-                exons[0] = [new_first_lend, first_rend]
-                exons[-1] = [last_lend, new_last_rend]
+                if len(exons) == 1:
+                    # one exon is both the first and the last: move both of its ends
+                    exons[0] = [new_first_lend, new_last_rend]
+                else:
+                    exons[0] = [new_first_lend, first_rend]
+                    exons[-1] = [last_lend, new_last_rend]
 
                 # Write back into transcript and update transcript bounds and cDNA length
                 transcript._exon_segments = exons

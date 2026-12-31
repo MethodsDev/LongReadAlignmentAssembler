@@ -284,7 +284,10 @@ A novel spliced isoform must have at least `min_FSM_reads_novel_isoform` (2) rea
 intron chain exactly; reads that are only compatible with it do not count. An isoform is novel
 when its intron chain matches no reference chain, so in de novo runs every spliced isoform is
 subject to this. Reference chains and single-exon isoforms are not, and `--pasa_mode` turns it
-off, since a chained model need not have any read spanning its whole chain.
+off, since a chained model need not have any read spanning its whole chain. An isoform to which at
+least `min_frac_gene_reads_spare_novel_isoform` (50%) of the gene's reads, and at least
+`min_reads_spare_novel_isoform` (10) reads, are assigned alone is kept without them: dropping it
+would leave those reads, typically 5' truncated reads of a long mRNA, with no isoform.
 
 Single-exon transcripts are subject to a minimum expression threshold of 1 TPM to mitigate
 false positives from transcriptional noise. Because a monoexonic model has no intron chain to
@@ -339,8 +342,14 @@ it is the dominant 3' end of its graph component; in the monoexonic graph, whose
 unspliced coverage rather than genes, it must dominate the PolyA sites of the overlapping spliced isoforms
 as well (`SE_graph_primed_polyA_vs_spliced_sites`).
 
-With primed sites gone, a monoexonic isoform may have only one called end. It is then cut where the depth of
-its reads, walking from that end, falls below `SE_model_trim_min_depth_frac` (default 5%) of its peak. What
+With primed sites gone, a monoexonic isoform may have only one called end. One with a PolyA site and no TSS
+starts at the 5' end of the longest read ending at that site (`SE_model_open_start_from_longest_read`), so a
+single read always runs its whole length; stray long reads are passed over, as at least
+`SE_model_trim_min_depth_frac` (default 5%) of the reads ending at the site must reach the start. The most
+common read start is not used: 5' truncated reads pile up next to the site they were primed from. Since the
+reads all end at one site they are not tiling a long span, and such an isoform is exempt from
+`min_monoexonic_adjusted_TPM_ratio`. One with only a TSS is cut where the depth of its reads, walking from the
+TSS, falls below the same fraction of its peak. What
 a novel monoexonic isoform must show (`SE_model_require_end_evidence`) depends on which ends were called:
 
 - A TSS and a PolyA site or polyadenylation signal: nothing more, unless a well-supported spliced isoform

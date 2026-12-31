@@ -238,6 +238,32 @@ def test_the_open_end_is_cut_where_the_reads_run_out():
     assert tuple(to_end.get_coords()) == (3500, 4000)
 
 
+def test_a_start_not_called_is_that_of_the_longest_read_to_the_site(config, monkeypatch):
+    span = [(1000, 4000)]
+    # 98 fragments at the site, two reads reaching 2000, and one far longer stray
+    ends = [(3900, 4000)] * 98 + [(2000, 4010)] * 8 + [(1000, 4000)]
+    # overlapping fragments that stop short of the site cannot extend the model
+    tiles = [(1000, 2100)] * 50
+    assert R.longest_read_start(_model(span, polyA=True), ends + tiles) == 2000
+    t = _model(span, polyA=True)
+    R.trim_open_end(t, ends + tiles)
+    assert tuple(t.get_coords()) == (2000, 4000)
+    minus = _model(span, polyA=True)
+    minus._orient = "-"
+    assert R.longest_read_start(minus, [(5000 - b, 5000 - a) for a, b in ends + tiles]) == 3000
+    config(SE_model_trim_min_depth_frac=None)
+    assert R.longest_read_start(_model(span, polyA=True), ends) == 1000
+    assert R.longest_read_start(_model(span, polyA=True), tiles) is None
+    assert R.longest_read_start(_model(span, TSS=True, polyA=True), ends) is None
+    assert R.longest_read_start(_model(span), ends) is None
+    assert R.longest_read_start(_model([(1000, 2000), (3000, 4000)], polyA=True), ends) is None
+    config(SE_model_open_start_from_longest_read=False)
+    assert R.longest_read_start(_model(span, polyA=True), ends) is None
+    config(SE_model_open_start_from_longest_read=True)
+    monkeypatch.setattr(LRAA_Globals, "LRAA_MODE", "MERGE")
+    assert R.longest_read_start(_model(span, polyA=True), ends) is None
+
+
 def test_shape_filters_skip_models_with_both_ends():
     assert R.spared_shape_filters(_model([(1000, 4000)], TSS=True, polyA=True))
     assert not R.spared_shape_filters(_model([(1000, 4000)], TSS=True))
@@ -280,3 +306,22 @@ def test_only_paths_with_a_called_end_build_isoforms(config):
     spliced = _Graph()
     spliced._restrict_splice_type = "ME"
     assert len(left(spliced)) == 4
+
+
+def test_reads_sharing_a_polyA_site_do_not_tile_the_model(config):
+    names = {f"r{i}": (3900, 4000) for i in range(50)}
+    names["long"] = (1000, 4000)
+    kept = lambda t: TranscriptFiltering.filter_monoexonic_isoforms_by_adjusted_TPM_ratio(
+        [t], names, 0.2
+    )
+
+    def model(**kw):
+        t = _model([(1000, 4000)], **kw)
+        reads = type("Reads", (), {"get_read_names": lambda self: list(names)})()
+        t.get_multipaths_evidence_assigned = lambda: [reads]
+        return t
+
+    assert kept(model(polyA=True))
+    assert not kept(model())
+    config(SE_model_open_start_from_longest_read=False)
+    assert not kept(model(polyA=True))

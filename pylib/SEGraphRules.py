@@ -12,6 +12,7 @@ None of this applies to merging or to quantification alone, where the models are
 """
 
 import logging
+import math
 from collections import Counter
 
 import numpy as np
@@ -424,10 +425,44 @@ def spared_shape_filters(transcript):
     )
 
 
+def longest_read_start(transcript, spans):
+    """SE_model_open_start_from_longest_read: where a single-exon model with a polyA site and
+    no called TSS starts, or None when the rule does not apply.
+
+    The 5' end of the longest read ending at that site, so one read always runs the length
+    of the model: reads that stop elsewhere have no say, and overlapping fragments cannot
+    be strung together. Stray long reads are passed over: at least SE_model_trim_min_depth_
+    frac of the reads ending at the site must reach the start. The most common read start
+    is no guide here, 5' truncated reads pile up next to the site they were primed from."""
+    if not (
+        _cfg("SE_model_open_start_from_longest_read")
+        and active()
+        and transcript.is_monoexonic()
+        and transcript.has_PolyA()
+        and not transcript.has_TSS()
+    ):
+        return None
+    lend, rend = transcript.get_coords()
+    plus = transcript.get_strand() == "+"
+    site = rend if plus else lend
+    window = _cfg("max_dist_between_alt_polyA_sites")
+    starts = sorted(
+        (a if plus else -b)
+        for a, b in spans
+        if a is not None and b is not None and abs((b if plus else a) - site) <= window
+    )
+    if not starts:
+        return None
+    min_reads = max(1, math.ceil((_cfg("SE_model_trim_min_depth_frac") or 0) * len(starts)))
+    start = starts[min_reads - 1]
+    return min(max(start, lend), rend) if plus else max(min(-start, rend), lend)
+
+
 def trim_open_end(transcript, spans):
     """SE_model_trim_min_depth_frac: a single-exon model with one called end takes the other
     from its reads: walking from the called end, the last base before their depth falls
-    below this fraction of its peak. It only ever shortens the model."""
+    below this fraction of its peak. It only ever shortens the model. A polyA site alone:
+    see longest_read_start."""
     min_frac = _cfg("SE_model_trim_min_depth_frac")
     if not min_frac or not active() or not spans or not transcript.is_monoexonic():
         return
@@ -435,6 +470,12 @@ def trim_open_end(transcript, spans):
     if has_TSS and has_polyA:
         return
     lend, rend = transcript.get_coords()
+    start = longest_read_start(transcript, spans)
+    if start is not None:
+        new = (start, rend) if transcript.get_strand() == "+" else (lend, start)
+        if new != (lend, rend):
+            transcript.move_terminal_coords(*new)
+        return
     steps = np.zeros(rend - lend + 2)
     for a, b in spans:
         a, b = max(a, lend), min(b, rend)
