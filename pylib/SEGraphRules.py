@@ -287,6 +287,33 @@ class EndEvidence:
         self.strand = sg._contig_strand
         self.depth = raw_depth(sg)
         self.cap_frac = {t.get_coords()[0]: sg._TSS_cap_frac(t) for t in sg._TSS_objs}
+        self.annotated_exons = None
+
+    def set_annotation(self, transcripts):
+        """the input annotation's exons on this strand, spliced transcripts included; none
+        in a run without annotation"""
+        exons = sorted(
+            {
+                tuple(e)
+                for t in transcripts or ()
+                if t.get_strand() == self.strand
+                for e in t.get_exon_segments()
+            }
+        )
+        # lends, and the furthest rend up to each: an exon reaches a span when one of those
+        # beginning by its rend ends at or past its lend
+        self.annotated_exons = (
+            (np.array([a for a, _ in exons]), np.maximum.accumulate([b for _, b in exons]))
+            if exons
+            else None
+        )
+
+    def on_annotated_exon(self, lend, rend):
+        if self.annotated_exons is None:
+            return False
+        lends, furthest = self.annotated_exons
+        n = int(np.searchsorted(lends, rend, side="right"))
+        return n > 0 and bool(furthest[n - 1] >= lend)
 
     def share_ending(self, pos):
         """share of the reads reaching pos that go no further"""
@@ -319,8 +346,9 @@ def filter_by_end_evidence(transcripts, evidence):
           spliced model's span it has a polyA signal.
 
     A 3' end that is internally primed by LRAA's standard definition, and was kept for
-    its polyA signal and dominance, is judged like any other. SE_model_primed_end_requires_TSS
-    (default off) makes it need the TSS as well.
+    its polyA signal and dominance, needs more: the TSS (SE_model_primed_end_requires_TSS)
+    or, in a run with annotation, an annotated exon on its strand that the model overlaps
+    (SE_model_annotated_exon_spares_primed_end). It is then judged like any other.
 
     A spliced model with far fewer reads than the single-exon one (by the ratio
     SE_graph_min_depth_ratio_over_spliced) is not evidence against it. Reads here are
@@ -334,6 +362,7 @@ def filter_by_end_evidence(transcripts, evidence):
     min_cap = _cfg("SE_model_min_cap_frac_TSS_only")
     ratio = _cfg("SE_graph_min_depth_ratio_over_spliced") or 1
     primed_needs_TSS = _cfg("SE_model_primed_end_requires_TSS")
+    exon_spares = _cfg("SE_model_annotated_exon_spares_primed_end")
     plus = evidence.strand == "+"
     reads = lambda t: t.get_assembly_read_support() or 0
     spliced = [
@@ -351,8 +380,10 @@ def filter_by_end_evidence(transcripts, evidence):
         start, end = (lend, rend) if plus else (rend, lend)
         has_TSS, signal = t.has_TSS(), t.has_polyA_signal()
         if primed_needs_TSS and not has_TSS and t.get_polyA_IP_spared() is not None:
-            tally["primed end, no TSS", False] += 1
-            continue
+            on_exon = bool(exon_spares and evidence.on_annotated_exon(lend, rend))
+            tally["primed end, no TSS" + (", on an annotated exon" if on_exon else ""), on_exon] += 1
+            if not on_exon:
+                continue
         near = [
             m
             for m in spliced

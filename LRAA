@@ -7919,6 +7919,8 @@ def run_transcript_assembly(
         ) or None
 
     SE_end_evidence = SE_sites.pop("end_evidence", None)
+    if SE_end_evidence is not None:
+        SE_end_evidence.set_annotation(input_transcripts)
     if SE_transcripts:
         TranscriptFiltering.annotate_polyA_signal(
             SE_transcripts, contig_seq_str, contig_strand

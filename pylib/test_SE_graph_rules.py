@@ -185,13 +185,47 @@ def test_both_ends_are_enough():
     assert _kept(_model([(1000, 2000)], TSS=True, polyA=True), _evidence(FLAT))
 
 
-def test_a_primed_end_needs_a_called_start_only_when_asked(config):
-    kw = dict(polyA=True, signal="AATAAA", spared="PAS_dominant")
-    assert _kept(_model([(1000, 2000)], **kw), _evidence(STEP))
-    assert not _kept(_model([(1000, 2000)], **kw), _evidence(FLAT))
-    config(SE_model_primed_end_requires_TSS=True)
-    assert not _kept(_model([(1000, 2000)], **kw), _evidence(STEP))
-    assert _kept(_model([(1000, 2000)], TSS=True, **kw), _evidence(STEP))
+PRIMED = dict(polyA=True, signal="AATAAA", spared="PAS_dominant")
+
+
+def _annotated(depth, *transcripts):
+    e = _evidence(depth)
+    e.set_annotation(transcripts)
+    return e
+
+
+def test_a_primed_end_needs_a_called_start_without_annotation(config):
+    assert not _kept(_model([(1000, 2000)], **PRIMED), _evidence(STEP))
+    assert not _kept(_model([(1000, 2000)], **PRIMED), _annotated(STEP))
+    assert _kept(_model([(1000, 2000)], TSS=True, **PRIMED), _evidence(STEP))
+    assert _kept(_model([(1000, 2000)], polyA=True, signal="AATAAA"), _evidence(STEP))  # not primed
+    config(SE_model_primed_end_requires_TSS=False)
+    assert _kept(_model([(1000, 2000)], **PRIMED), _evidence(STEP))
+
+
+def test_a_primed_end_over_an_annotated_exon_needs_no_called_start(config):
+    spliced = _model([(100, 300), (1900, 2600)])
+    intronic = _model([(100, 300), (3000, 3300)])
+    antisense = Transcript("chr1", [[1000, 2000]], "-")
+    m = _model([(1000, 2000)], **PRIMED)
+    assert _kept(m, _annotated(STEP, intronic, spliced))
+    assert not _kept(m, _annotated(STEP, intronic, antisense))
+    assert not _kept(m, _annotated(FLAT, spliced))  # the reads must still end there
+    assert _kept(_model([(1000, 2000)], TSS=True, **PRIMED), _annotated(STEP, intronic))
+    early = lambda e: R.filter_before_combining([m], [], [], e)
+    assert early(_annotated(STEP, intronic, spliced)) == [m]
+    assert early(_annotated(STEP, intronic)) == early(_evidence(STEP)) == []
+    config(SE_model_annotated_exon_spares_primed_end=False)
+    assert not _kept(m, _annotated(STEP, spliced))
+
+
+def test_overlap_with_annotated_exons_matches_a_plain_scan():
+    rng = random.Random(3)
+    exons = [(a, a + rng.randint(0, 400)) for a in (rng.randint(1, 20000) for _ in range(60))]
+    e = _annotated(FLAT, *(_model([x]) for x in exons))
+    for a in (rng.randint(1, 20500) for _ in range(500)):
+        b = a + rng.randint(0, 150)
+        assert e.on_annotated_exon(a, b) == any(x <= b and y >= a for x, y in exons)
 
 
 def test_spliced_models_and_annotated_overlaps_pass_the_early_filter():

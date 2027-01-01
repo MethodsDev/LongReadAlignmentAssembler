@@ -39,9 +39,10 @@ mouse). The cluster-guided single-cell outputs are gone.
     In a reference-guided run it starts at the annotated 5' end when a read ending at the site reaches it.
   - A novel single-exon isoform needs a TSS, a PolyA site, or a polyA signal in the genome just upstream of
     its 3' end. With only one of the two ends called, that end must also hold up against the reads and the
-    spliced isoforms around it (SE_model_require_end_evidence). An internally primed PolyA site kept for its
-    polyA signal needs no TSS (config SE_model_primed_end_requires_TSS, default false). A polyA tail in a supporting read no longer
-    counts (config max_dist_tail_evidence_to_terminus is gone).
+    spliced isoforms around it (SE_model_require_end_evidence). With an internally primed PolyA site kept
+    for its polyA signal, it needs a TSS too (SE_model_primed_end_requires_TSS) or, in a reference-guided
+    run, overlap with an annotated exon on its strand (SE_model_annotated_exon_spares_primed_end). A polyA
+    tail in a supporting read no longer counts (config max_dist_tail_evidence_to_terminus is gone).
   - A single-exon isoform with a called TSS is kept when its 3' end looks internally primed
     (SE_model_TSS_is_end_evidence), and so is one ending at an annotated 3' end in a reference-guided run
     (spare_monoexonic_internal_priming_with_known_3prime, now default true); others are not.
