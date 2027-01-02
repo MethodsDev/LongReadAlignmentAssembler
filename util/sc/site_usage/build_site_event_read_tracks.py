@@ -140,7 +140,7 @@ def main():
             if line.startswith("#") or line.startswith("gene_id"):
                 continue
             f = line.rstrip("\n").split("\t")
-            tx = f[1].split("@")[-1]
+            tx = f[1]
             if tx not in want or f[8] != "1" or f[9] != "1":
                 continue
             parts = f[5].split("^")

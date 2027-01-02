@@ -28,6 +28,7 @@ full, genome-wide analysis:
 make test          # both pipelines, then check_results.py (about 8 min with CPU=4)
 make test CPU=8
 make test_string_labels   # also rerun it with clusters named C0..C13 and compare every table and call
+make test_chunk_ids       # also rebuild the read tracks from a chunked run's model ids (chunk_03@t:...) and compare
 make figures       # read-track figures for the showcase events (read_tracks.*.pdf)
 make clean
 ```

@@ -687,7 +687,7 @@ count_isoform_reads_by_cluster = function(tracking, cell_clusters, unique_FSM_on
     # cell_barcode <tab> cluster; any header line (with or without a tab) is dropped
     f = str_split_fixed(readLines(cell_clusters), "\t", 3)
     cl = tibble(cell_barcode = f[, 1], cluster = str_trim(f[, 2])) %>% filter(str_detect(cluster, "^-?[0-9]+$"))
-    tr %>% transmute(transcript_id = sub(".*@", "", transcript_id), cell_barcode = sub("\\^.*", "", read_name)) %>%
+    tr %>% transmute(transcript_id, cell_barcode = sub("\\^.*", "", read_name)) %>%
         inner_join(cl, by = "cell_barcode") %>% count(cluster, transcript_id)
 }
 

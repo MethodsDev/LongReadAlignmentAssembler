@@ -7,6 +7,9 @@
 #                 rerun it with the clusters named C0..C13 instead of 0..13 and check, once the
 #                 names are mapped back, that every table and call is the same (see
 #                 check_string_labels.py)
+#   make test_chunk_ids
+#                 rebuild the read tracks from models named as a chunked run names them
+#                 (chunk_03@t:...) and check that they are the same (see check_chunk_ids.py)
 #   make figures  also draw the showcase events' read-track figures (R tidyverse, cowplot)
 #   make clean
 #
@@ -25,7 +28,7 @@ DEX        := $(P).dexseq
 KINDS      := TSS PolyA
 EVENTS     := $(foreach k,$(KINDS),$(DEX).$(k).events.tsv)
 
-.PHONY: test test_string_labels test_wdls figures clean
+.PHONY: test test_string_labels test_chunk_ids test_wdls figures clean
 .DELETE_ON_ERROR:
 .SECONDARY:
 
@@ -146,6 +149,25 @@ test_string_labels: test
 	$(MAKE) -C $(STR) -f ../Makefile LRAA_HOME=$(LRAA_HOME) CPU=$(CPU) read_tracks/manifest.tsv $(DEX).site_pairs.splicing.final.tsv \
 		$(DEX).SplicePattern.events.isoforms.tsv
 	python3 check_string_labels.py --compare --prefix $(P) --string_dir $(STR)
+
+# the read-track tools on a chunked run's model ids (chunk_03@t:...), with a second chunk's reads under the
+# same t:... ids, which must not be counted
+CHK := read_tracks/chunk_ids
+test_chunk_ids: test
+	mkdir -p $(CHK)
+	python3 check_chunk_ids.py --relabel --data $(D) --sites $(P).sites.tsv --events read_tracks/events.tsv --outdir $(CHK)/data
+	python3 $(UTIL)/build_site_event_read_tracks.py --events $(CHK)/data/events.tsv --sites $(CHK)/data/sites.tsv \
+		--gtf $(CHK)/data/models.gtf --cluster_quant_tar $(CHK)/data/cluster_quant.tar.gz --tracking $(CHK)/data/tracking.tsv.gz \
+		--bam $(D)/reads.bam --cell_clusters $(D)/cell_clusters.tsv --max_reads 30 --outdir $(CHK)
+	python3 $(UTIL)/extract_isoform_read_tracks.py --transcripts $(CHK_TX) --region $(CHK_RG) --tracking $(D)/tracking.tsv.gz \
+		--bam $(D)/reads.bam --cell_clusters $(D)/cell_clusters.tsv --output read_tracks/extract.reads.tsv
+	python3 $(UTIL)/extract_isoform_read_tracks.py --transcripts chunk_03@$(CHK_TX) --region $(CHK_RG) --tracking $(CHK)/data/tracking.tsv.gz \
+		--bam $(D)/reads.bam --cell_clusters $(D)/cell_clusters.tsv --output $(CHK)/extract.reads.tsv
+	Rscript count_reads.R $(D)/tracking.tsv.gz read_tracks/counts.totals.tsv
+	Rscript count_reads.R $(CHK)/data/tracking.tsv.gz $(CHK)/counts.totals.tsv
+	python3 check_chunk_ids.py --compare read_tracks $(CHK)
+CHK_TX := t:chr6:+:comp-487:iso-6
+CHK_RG := chr6:31614000-31618000
 
 # no WDL in this test; the target exists for testing/single_cells' loop over test dirs
 test_wdls:
