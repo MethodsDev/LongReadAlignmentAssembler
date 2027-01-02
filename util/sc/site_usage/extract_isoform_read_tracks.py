@@ -72,7 +72,7 @@ def main():
     with opener(args.tracking, "rt") as fh:
         rows = csv.DictReader((l for l in fh if not l.startswith("#")), delimiter="\t")
         for r in rows:
-            tx = r["transcript_id"].split("@")[-1]
+            tx = r["transcript_id"]
             if tx not in want_tx:
                 continue
             if not args.all_reads and not (r["is_unique"] == "1" and r["is_FSM"] == "1"):
